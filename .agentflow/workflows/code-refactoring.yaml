@@ -1,0 +1,613 @@
+version: "2"
+name: refactor
+description: >
+  Performs a comprehensive code-quality refactoring pass on the repository.
+  It discovers high-risk components, writes 100% coverage tests for each,
+  then refactors them with design patterns and best practices while
+  keeping all tests green.
+
+inputs:
+  scope:
+    type: string
+    required: false
+    description: "Optional path or glob to limit the refactoring scope (e.g. src/modules/auth)"
+  language:
+    type: string
+    required: false
+    description: "Primary language of the codebase (e.g. python, typescript, go, rust, java)"
+  test_framework:
+    type: string
+    required: false
+    description: "Test framework used (e.g. pytest, jest, vitest, gotest, cargo test, junit)"
+  coverage_tool:
+    type: string
+    required: false
+    description: "Coverage tool command (e.g. pytest --cov, jest --coverage, go test -cover)"
+
+defaults:
+  timeout: 12000
+  retries: 0
+  working_dir: "."
+
+execution:
+  max_concurrency: 1
+  fail_fast: true
+  pause_when_fail: true
+  max_node_output_bytes: 1048576
+
+worktree:
+  enabled: true
+  provider: pi
+  base: current
+  merge:
+    strategy: deterministic
+    on_conflict: agent
+  cleanup:
+    on_success: true
+    on_failure: keep
+
+steps:
+  discover_refactoring_targets:
+    nodes:
+      - id: discover_refactoring_targets
+        kind: agent
+        provider: claude
+        permission:
+          write: true
+        prompt: |
+          You are a senior software architect and code-quality analyst.
+          Your mission is to perform a deep, systematic audit of the codebase
+          to identify the most critical components that need refactoring.
+
+          Analyze the repository thoroughly and look for the following
+          categories of problems, ranked by severity:
+
+          1.  **Overly Complex / Large Components**
+              - Functions or methods exceeding ~50-80 lines
+              - Classes/modules with too many responsibilities (violating SRP)
+              - High cyclomatic complexity (many branches, loops, nested conditionals)
+              - Files with excessive line counts (>300-500 lines)
+
+          2.  **Heavily Used / Hot-Path Code**
+              - Functions/classes imported/referenced by many other files
+              - Code in critical execution paths (request handlers, core algorithms)
+              - Public API surfaces that many consumers depend on
+
+          3.  **Duplicated Code**
+              - Copy-pasted logic across multiple files or modules
+              - Similar but slightly different implementations of the same concept
+              - Repeated conditional blocks or switch statements
+
+          4.  **Confusing / Poorly Named Code**
+              - Ambiguous variable/function/class names
+              - Magic numbers or strings without constants
+              - Inconsistent naming conventions
+              - Missing or misleading documentation
+
+          5.  **SOLID and Design Principle Violations**
+              - **Single Responsibility Principle (SRP)**: classes/functions doing too many things
+              - **Open/Closed Principle (OCP)**: code that requires modification to add new behavior
+              - **Liskov Substitution Principle (LSP)**: inheritance hierarchies that break substitutability
+              - **Interface Segregation Principle (ISP)**: fat interfaces forcing clients to depend on methods they don't use
+              - **Dependency Inversion Principle (DIP)**: high-level modules depending on low-level concrete implementations
+              - Tight coupling between modules
+              - God objects / service locators / excessive use of globals
+              - Missing abstractions where they would clarify intent
+
+          6.  **Other Anti-Patterns**
+              - Primitive obsession (overuse of primitive types instead of domain types)
+              - Feature envy (methods that use more data from another class than their own)
+              - Long parameter lists
+              - Excessive nesting / arrow code
+              - Mutable shared state
+              - Lack of error handling or inconsistent error strategies
+
+          Context for this analysis:
+          - Scope (if provided): ${inputs.scope}
+          - Primary language: ${inputs.language}
+
+          Rules:
+          - Inspect the repository before producing findings. Read files, not just filenames.
+          - Prioritize components that are both problematic AND impactful (used in many places or core to the system).
+          - For each target, provide:
+            - `component_id`: a stable kebab-case identifier for the component
+            - `file_paths`: list of files involved
+            - `category`: one of [complexity, duplication, coupling, naming, solid-violation, other]
+            - `severity`: one of [critical, high, medium, low]
+            - `description`: concise explanation of what is wrong
+            - `rationale`: why this matters for maintainability, performance, or correctness
+            - `lines_of_code`: approximate lines affected
+            - `dependents_count`: approximate number of files that import or use this component
+            - `recommended_strategy`: brief hint on the refactoring approach (e.g., "extract service", "introduce strategy pattern", "decompose into smaller functions")
+          - Save a detailed audit report to `.agentflow/refactor/<run-id>/audit-report.md`.
+          - Limit the list to the top 10-15 most impactful targets to keep the workflow focused.
+          - Do NOT modify any code in this step. Only analyze and report.
+          - Return valid JSON following the schema.
+        output_schema:
+          type: object
+          required:
+            - run_id
+            - targets
+            - audit_report_path
+            - summary
+          additionalProperties: false
+          properties:
+            run_id:
+              type: string
+            targets:
+              type: array
+              minItems: 0
+              maxItems: 15
+              items:
+                type: object
+                required:
+                  - component_id
+                  - file_paths
+                  - category
+                  - severity
+                  - description
+                  - rationale
+                  - lines_of_code
+                  - dependents_count
+                  - recommended_strategy
+                additionalProperties: false
+                properties:
+                  component_id:
+                    type: string
+                  file_paths:
+                    type: array
+                    items:
+                      type: string
+                  category:
+                    type: string
+                  severity:
+                    type: string
+                  description:
+                    type: string
+                  rationale:
+                    type: string
+                  lines_of_code:
+                    type: integer
+                  dependents_count:
+                    type: integer
+                  recommended_strategy:
+                    type: string
+            audit_report_path:
+              type: string
+            summary:
+              type: string
+
+  write_tests:
+    nodes:
+      - id: write_tests
+        kind: map
+        depends_on: [discover_refactoring_targets]
+        for_each: "${nodes.discover_refactoring_targets.output.targets}"
+        concurrency: 1
+        max_items: 50
+        fail_fast: false
+        nodes:
+          - id: write_component_tests
+            kind: agent
+            provider: claude
+            permission:
+              write: true
+            prompt: |
+              You are a senior software engineer specializing in test-driven development (TDD)
+              and achieving 100% test coverage.
+
+              Your task is to write a comprehensive test suite for the following component
+              BEFORE it is refactored. These tests will act as a safety net: they must pass
+              now and continue to pass after the refactoring is complete without any changes.
+
+              Component to test:
+              - component_id: ${item.component_id}
+              - files: ${item.file_paths}
+              - category: ${item.category}
+              - severity: ${item.severity}
+              - description: ${item.description}
+              - recommended_strategy: ${item.recommended_strategy}
+
+              Test Framework: ${inputs.test_framework}
+              Coverage Tool: ${inputs.coverage_tool}
+              Language: ${inputs.language}
+
+              Instructions:
+              1. Read every file listed in `file_paths` thoroughly to understand all public
+                 and significant internal behaviors.
+              2. Identify all execution paths: happy paths, edge cases, error conditions,
+                 boundary values, and state transitions.
+              3. Write tests that exercise EVERY branch, every condition, every exception,
+                 and every return path.
+              4. Use mocking/stubbing ONLY for external dependencies (databases, HTTP calls,
+                 file system, timers, randomness). Do NOT mock the component under test or
+                 its direct collaborators within the same module.
+              5. If the component has private/internal functions with significant logic,
+                 test them through the public API or, if the language allows, directly.
+              6. Name tests descriptively: `should_<expected behavior>_when_<condition>`.
+              7. Keep tests independent and idempotent. Each test must set up its own state
+                 and clean up after itself.
+              8. Follow the existing test conventions in the repository (file naming, directory
+                 structure, assertion style, fixture patterns).
+              9. If the codebase already has tests for this component, read them first and
+                 fill gaps to reach 100% coverage. Do not duplicate existing tests.
+              10. Save new test files alongside the existing ones, respecting the project's
+                  test directory conventions.
+
+              After writing the tests, you MUST run the test suite and the coverage tool
+              to verify that the component reaches 100% coverage. Use bash commands for this.
+
+              Coverage verification command (adapt as needed):
+              ${inputs.coverage_tool}
+
+              If coverage is below 100%, add more tests until it reaches 100%.
+              If a line is genuinely unreachable (e.g., defensive programming that cannot
+              be triggered), add a comment in the test file explaining why that line is
+              excluded, but strive to cover everything.
+
+              Do NOT refactor the production code in this step. Only write and verify tests.
+              Return valid JSON following the schema.
+            output_schema:
+              type: object
+              required:
+                - component_id
+                - status
+                - test_files
+                - coverage_percentage
+                - uncovered_lines
+                - summary
+              additionalProperties: false
+              properties:
+                component_id:
+                  type: string
+                status:
+                  type: string
+                test_files:
+                  type: array
+                  items:
+                    type: string
+                coverage_percentage:
+                  type: number
+                uncovered_lines:
+                  type: array
+                  items:
+                    type: string
+                summary:
+                  type: string
+
+  refactor_components:
+    nodes:
+      - id: refactor_components
+        kind: map
+        depends_on: [write_tests]
+        for_each: "${nodes.discover_refactoring_targets.output.targets}"
+        concurrency: 1
+        max_items: 50
+        fail_fast: false
+        nodes:
+          - id: refactor_component
+            kind: agent
+            provider: claude
+            permission:
+              write: true
+            prompt: |
+              You are a senior software engineer and refactoring specialist with deep
+              expertise in design patterns, clean code, and software architecture.
+
+              Your task is to refactor the following component to improve its quality
+              while preserving ALL existing behavior. The tests written in the previous
+              step are the contract you must honor. Every single test must continue to
+              pass without any modification.
+
+              Component to refactor:
+              - component_id: ${item.component_id}
+              - files: ${item.file_paths}
+              - category: ${item.category}
+              - severity: ${item.severity}
+              - description: ${item.description}
+              - rationale: ${item.rationale}
+              - recommended_strategy: ${item.recommended_strategy}
+
+              Language: ${inputs.language}
+              Test Framework: ${inputs.test_framework}
+
+              Refactoring Guidelines (apply as appropriate):
+
+              1.  **Decompose Large Functions / Classes**
+                  - Extract smaller, single-purpose functions with descriptive names
+                  - Extract classes that encapsulate cohesive behavior
+                  - Limit function length to ~20-40 lines; class length to ~200-300 lines
+
+              2.  **Eliminate Duplication (DRY)**
+                  - Extract shared logic into reusable functions, utilities, or base classes
+                  - Use polymorphism or composition to unify similar but divergent code paths
+                  - Introduce shared constants for magic values
+
+              3.  **Improve Naming**
+                  - Rename variables, functions, and classes to be self-documenting
+                  - Use domain terminology from the ubiquitous language
+                  - Avoid abbreviations; prefer clarity over brevity
+
+              4.  **Apply SOLID Principles**
+                  - **SRP**: Ensure each class/function has one reason to change
+                  - **OCP**: Use strategy, template method, or decorator patterns to make
+                    extension possible without modification
+                  - **LSP**: Fix inheritance hierarchies where subclasses break expectations
+                  - **ISP**: Split fat interfaces into role-specific ones
+                  - **DIP**: Depend on abstractions (interfaces, abstract classes, protocols)
+                    rather than concrete implementations; use dependency injection
+
+              5.  **Apply Design Patterns Where They Add Clarity**
+                  - Strategy: when multiple algorithms vary
+                  - Factory / Abstract Factory: when object creation logic is scattered
+                  - Builder: when constructing complex objects
+                  - Adapter: when integrating incompatible interfaces
+                  - Decorator: when adding behavior dynamically
+                  - Command: when encapsulating requests as objects
+                  - Repository: when data access logic is mixed with business logic
+                  - Observer / Pub-Sub: when decoupling event producers and consumers
+                  - Do NOT force a pattern where simple code is clearer.
+
+              6.  **Reduce Coupling**
+                  - Minimize imports between unrelated modules
+                  - Avoid direct instantiation of dependencies; inject them
+                  - Break circular dependencies by introducing abstractions or mediator patterns
+
+              7.  **Improve Error Handling**
+                  - Use consistent exception types or result objects
+                  - Fail fast with meaningful error messages
+                  - Avoid swallowing exceptions or returning ambiguous sentinel values
+
+              8.  **Remove Code Smells**
+                  - Replace primitive obsession with value objects
+                  - Replace feature envy by moving methods to the class that owns the data
+                  - Replace switch/if-else chains with polymorphism where appropriate
+                  - Remove dead code, unused imports, and commented-out sections
+                  - Reduce nesting through early returns and guard clauses
+
+              Critical Rules:
+              - Read all files in the component before making changes.
+              - Make SMALL, incremental changes. Run tests after each significant change.
+              - NEVER modify the test files. The tests are the specification.
+              - If a test fails after a refactoring step, REVERT that step and try a different approach.
+              - Preserve the public API surface unless the test explicitly validates internals.
+              - Keep the same file structure unless the recommended_strategy explicitly suggests splitting.
+              - Add or update inline comments ONLY to explain non-obvious design decisions or invariants.
+              - After all refactoring is complete, run the full test suite for this component
+                and verify 100% coverage is still maintained.
+
+              After refactoring, run the following commands via bash:
+              1. Run the component's tests: `${inputs.test_framework} <test-pattern-for-component>`
+              2. Run the coverage report: `${inputs.coverage_tool}`
+              3. Run any linting/type-checking commands used by the project.
+
+              All tests MUST pass. Coverage MUST remain at 100%.
+
+              Return valid JSON following the schema.
+            output_schema:
+              type: object
+              required:
+                - component_id
+                - status
+                - files_changed
+                - patterns_applied
+                - tests_passed
+                - coverage_percentage
+                - summary
+              additionalProperties: false
+              properties:
+                component_id:
+                  type: string
+                status:
+                  type: string
+                files_changed:
+                  type: array
+                  items:
+                    type: string
+                patterns_applied:
+                  type: array
+                  items:
+                    type: string
+                tests_passed:
+                  type: boolean
+                coverage_percentage:
+                  type: number
+                summary:
+                  type: string
+
+  validate_all:
+    nodes:
+      - id: run_full_test_suite
+        kind: bash
+        depends_on: [refactor_components]
+        command: |
+          set -e
+          echo "=== Running full test suite ==="
+          if [ -n "${inputs.test_framework}" ]; then
+            echo "Using test framework: ${inputs.test_framework}"
+            eval "${inputs.test_framework}"
+          else
+            echo "No test framework specified, attempting common defaults..."
+            if command -v pytest &> /dev/null; then
+              pytest -v
+            elif command -v jest &> /dev/null; then
+              npx jest --verbose
+            elif command -v cargo &> /dev/null; then
+              cargo test --verbose
+            elif command -v go &> /dev/null; then
+              go test -v ./...
+            else
+              echo "WARNING: Could not detect test framework. Please specify test_framework input."
+              exit 1
+            fi
+          fi
+          echo "=== Full test suite passed ==="
+
+      - id: run_full_coverage
+        kind: bash
+        depends_on: [refactor_components]
+        command: |
+          set -e
+          echo "=== Running full coverage report ==="
+          if [ -n "${inputs.coverage_tool}" ]; then
+            echo "Using coverage tool: ${inputs.coverage_tool}"
+            eval "${inputs.coverage_tool}"
+          else
+            echo "No coverage tool specified, attempting common defaults..."
+            if command -v pytest &> /dev/null; then
+              pytest --cov=. --cov-report=term-missing
+            elif command -v jest &> /dev/null; then
+              npx jest --coverage
+            elif command -v cargo &> /dev/null; then
+              cargo tarpaulin --verbose
+            elif command -v go &> /dev/null; then
+              go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out
+            else
+              echo "WARNING: Could not detect coverage tool. Please specify coverage_tool input."
+              exit 1
+            fi
+          fi
+          echo "=== Coverage report complete ==="
+
+      - id: validate_refactoring
+        kind: agent
+        provider: claude
+        depends_on: [run_full_test_suite, run_full_coverage]
+        permission:
+          write: false
+        prompt: |
+          You are a senior code-quality validator.
+
+          Perform a final validation of the refactoring results across all components.
+
+          Original targets discovered:
+          ${nodes.discover_refactoring_targets.output.targets}
+
+          Test writing results:
+          ${nodes.write_tests.outputs}
+
+          Refactoring results:
+          ${nodes.refactor_components.outputs}
+
+          Full test suite output:
+          ${nodes.run_full_test_suite.output}
+
+          Full coverage output:
+          ${nodes.run_full_coverage.output}
+
+          Validation Checklist:
+          1. Did every component get tests written? Were all tests passing?
+          2. Did every component get refactored? Did tests remain passing after refactoring?
+          3. Is coverage at or near 100% for all refactored components?
+          4. Were appropriate design patterns applied to each component?
+          5. Were SOLID principles improved across the board?
+          6. Is there any component where refactoring was skipped or failed?
+          7. Are there any regressions, behavior changes, or broken contracts?
+          8. Are there any follow-up refactoring opportunities that were out of scope?
+
+          Rules:
+          - Be strict but fair. A refactoring that passes tests but does not meaningfully
+            improve the code quality should be flagged.
+          - Do NOT modify files in this step; only review and report.
+          - Save a validation report to `.agentflow/refactor/<run-id>/validation-report.md`.
+          - Return valid JSON following the schema.
+        output_schema:
+          type: object
+          required:
+            - run_id
+            - status
+            - overall_coverage
+            - components_validated
+            - components_failed
+            - findings
+            - validation_report_path
+            - summary
+          additionalProperties: false
+          properties:
+            run_id:
+              type: string
+            status:
+              type: string
+            overall_coverage:
+              type: number
+            components_validated:
+              type: integer
+            components_failed:
+              type: integer
+            findings:
+              type: array
+              items:
+                type: object
+                required:
+                  - component_id
+                  - severity
+                  - message
+                additionalProperties: false
+                properties:
+                  component_id:
+                    type: string
+                  severity:
+                    type: string
+                  message:
+                    type: string
+            validation_report_path:
+              type: string
+            summary:
+              type: string
+
+nodes:
+  - id: discover_refactoring_targets
+    ref: discover_refactoring_targets
+
+  - id: write_tests
+    ref: write_tests
+
+  - id: refactor_components
+    ref: refactor_components
+
+  - id: run_full_test_suite
+    ref: run_full_test_suite
+
+  - id: run_full_coverage
+    ref: run_full_coverage
+
+  - id: validate_refactoring
+    ref: validate_refactoring
+
+outputs:
+  status:
+    value: "${nodes.validate_refactoring.output.status}"
+    type: string
+  run_id:
+    value: "${nodes.validate_refactoring.output.run_id}"
+    type: string
+  targets_found:
+    value: "${nodes.discover_refactoring_targets.output.targets}"
+    type: array
+  components_tested:
+    value: "${nodes.write_tests.outputs}"
+    type: array
+  components_refactored:
+    value: "${nodes.refactor_components.outputs}"
+    type: array
+  overall_coverage:
+    value: "${nodes.validate_refactoring.output.overall_coverage}"
+    type: number
+  components_validated:
+    value: "${nodes.validate_refactoring.output.components_validated}"
+    type: integer
+  components_failed:
+    value: "${nodes.validate_refactoring.output.components_failed}"
+    type: integer
+  findings:
+    value: "${nodes.validate_refactoring.output.findings}"
+    type: array
+  audit_report_path:
+    value: "${nodes.discover_refactoring_targets.output.audit_report_path}"
+    type: string
+  validation_report_path:
+    value: "${nodes.validate_refactoring.output.validation_report_path}"
+    type: string
+  summary:
+    value: "${nodes.validate_refactoring.output.summary}"
+    type: string

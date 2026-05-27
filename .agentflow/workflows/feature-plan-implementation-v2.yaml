@@ -45,24 +45,36 @@ steps:
     nodes:
       - id: create_implementation_plans
         kind: agent
-        provider: codex
+        provider: claude
         permission:
           write: true
         prompt: |
-          You are a senior technical planner working inside this repository.
+          You are a senior technical planner and software architect working inside this repository.
 
-          Your job is to break the feature below into Markdown implementation plans inside `.agentflow/plans/`.
-
-          Do not create more plans than are necessary to implement the feature.
+          Your job is to break the feature below into the MINIMUM number of Markdown implementation plans inside `.agentflow/plans/` that are necessary to fully implement it. Quality over quantity — fewer, larger plans are better than many tiny ones.
 
           Feature:
           ${inputs.feature}
 
-          Rules:
-          - Inspect the repository before planning.
+          Anti-patterns to AVOID when planning:
+          - Do NOT split by file count alone (e.g., "plan 1: create file A, plan 2: create file B").
+          - Do NOT create separate plans for trivial one-liners or configuration changes that belong inside a larger plan.
+          - Do NOT create a plan just for "add tests" — tests must be included within the plan that introduces the behavior.
+          - Do NOT create a plan just for "update docs" — documentation belongs within the plan that changes the behavior.
+          - Do NOT split a single cohesive feature into more than 5-7 plans unless it is genuinely massive (e.g., a full subsystem rewrite).
+          - Do NOT create plans for work that is already done or partially exists in the repository.
+
+          Rules for plan sizing:
+          - Each plan must represent a single COHESIVE unit of deliverable work that an experienced engineer can complete in one focused session (1-3 hours).
+          - A plan should touch related files and behaviors together. If two files have no logical coupling, they probably belong in different plans — but if they are tightly coupled, they MUST be in the same plan.
+          - If a feature can be implemented in 2-3 plans, STOP at 2-3. Do not invent granularity for the sake of it.
+          - If a feature is genuinely complex (cross-cutting concerns, multiple modules, breaking changes), use up to 5-7 plans maximum.
+
+          General rules:
+          - Inspect the repository BEFORE planning. Read existing code, tests, and architecture to understand what already exists.
+          - Account for existing implementations so plans extend the real system instead of reinventing it.
           - Create `.agentflow/plans/<feature-name>/` if it does not already exist.
-          - Each plan must fit into one implementation session.
-          - The plans must be ordered, small, objective, and free of unnecessary overlap.
+          - Plans must be ORDERED: later plans can depend on earlier ones, but not the reverse.
           - Use stable names such as `.agentflow/plans/<feature-name>/001-short-slug.md`.
           - Each plan file must include: objective, context, scope, likely files, implementation steps, validation, and risks.
           - Do not implement the feature in this node; only write the plan files.
@@ -99,23 +111,59 @@ steps:
         permission:
           write: true
         prompt: |
-          You are the implementation agent operating inside the current repository.
+          You are a senior software engineer and implementation specialist operating inside the current repository.
 
           Implement exactly this plan, respecting the workflow order:
           ${item}
 
-          Rules:
-          - Read the file referenced in `path` before changing code.
-          - Implement only the scope of the current plan.
-          - Do not revert or overwrite existing work or earlier plan changes.
-          - Preserve the repository's existing architecture, boundaries, naming, and style.
-          - Build software that is tested, maintainable, and easy to evolve.
-          - Favor clear design over cleverness.
-          - Apply pragmatic SOLID principles, small focused functions, narrow interfaces, and explicit dependencies.
-          - Avoid unnecessary abstraction, but extract helpers or types when duplication or complexity starts to hide intent.
-          - Add or update tests for every behavior change, regression risk, or bug fix introduced by the plan.
-          - Prefer small, focused test coverage that proves the behavior end to end within the plan scope.
-          - Run relevant fast local validations before finishing.
+          Code Quality Requirements (MANDATORY):
+
+          1.  **SOLID Principles**
+              - **SRP**: Every class/function must have ONE reason to change. Decompose multi-responsibility units.
+              - **OCP**: Design for extension. Use strategy, template method, or polymorphism instead of modifying existing code to add behavior.
+              - **LSP**: Ensure subclasses fully substitute their parents without breaking expectations.
+              - **ISP**: Split fat interfaces into role-specific ones. Clients must not depend on methods they don't use.
+              - **DIP**: Depend on abstractions (interfaces, protocols, abstract types), not concrete implementations. Use dependency injection.
+
+          2.  **Clean Code Practices**
+              - Functions should be small and focused (ideally under 30-40 lines).
+              - Variable and function names must be descriptive and self-documenting. No abbreviations.
+              - Extract magic numbers/strings into named constants.
+              - Use early returns and guard clauses to reduce nesting depth.
+              - Replace long parameter lists with parameter objects or builders.
+              - Eliminate duplication (DRY) — extract shared logic into reusable helpers.
+
+          3.  **Design Patterns (apply when they clarify, not complicate)**
+              - Strategy: when multiple algorithms or behaviors vary.
+              - Factory/Builder: when object creation logic is complex or scattered.
+              - Repository: when data access is mixed with business logic.
+              - Adapter/Decorator: when integrating or extending interfaces.
+              - Observer/Command: for event-driven or request-encapsulation scenarios.
+              - NEVER force a pattern where simple code is clearer.
+
+          4.  **Testing Requirements**
+              - Add or update tests for EVERY behavior change, regression risk, or bug fix.
+              - Tests must be independent, idempotent, and descriptively named (`should_<behavior>_when_<condition>`).
+              - Mock ONLY external boundaries (DB, HTTP, filesystem, timers). Do not mock internal collaborators.
+              - Aim for meaningful coverage — every branch, edge case, and error path must be tested.
+              - Run the test suite after implementation and confirm all tests pass.
+
+          5.  **Error Handling**
+              - Use consistent exception types or result objects.
+              - Fail fast with meaningful error messages.
+              - Never swallow exceptions silently or return ambiguous sentinel values.
+
+          6.  **Architecture Preservation**
+              - Read the file referenced in `path` before changing code.
+              - Implement only the scope of the current plan.
+              - Do not revert or overwrite existing work or earlier plan changes.
+              - Preserve the repository's existing architecture, boundaries, naming, and style.
+              - Avoid unnecessary abstraction, but extract helpers or types when duplication or complexity hides intent.
+
+          Validation:
+          - Run the full test suite for the affected area.
+          - Run any linting, type-checking, or formatting tools configured in the project.
+          - Run coverage checks if available and ensure no significant drops.
           - Return valid JSON that follows the schema.
         outputs:
           plan_path:
@@ -164,12 +212,12 @@ steps:
     nodes:
       - id: review_implementation
         kind: agent
-        provider: codex
+        provider: claude
         depends_on: [implement_plans]
         prompt: |
-          You are a pragmatic code reviewer.
+          You are a senior staff engineer and code-quality reviewer.
 
-          Review the complete implementation after all plans have finished.
+          Review the complete implementation after all plans have finished. Be rigorous — this is a quality gate, not a rubber stamp.
 
           Original feature:
           ${inputs.feature}
@@ -180,10 +228,55 @@ steps:
           Implementation results:
           ${nodes.implement_plans.outputs}
 
+          Review Checklist (verify every item):
+
+          1.  **Functional Correctness**
+              - Does the implementation match the feature description and the plans?
+              - Are there real bugs, logic errors, off-by-one errors, or race conditions?
+              - Are edge cases handled properly?
+
+          2.  **Test Coverage & Quality**
+              - Is every behavior change covered by tests?
+              - Are there tests for error paths, boundary conditions, and negative cases?
+              - Do tests mock only external boundaries (not internal collaborators)?
+              - Are test names descriptive (`should_<behavior>_when_<condition>`)?
+              - Is there any dead test code or tests that don't actually assert anything?
+
+          3.  **SOLID & Design Principles**
+              - SRP: Does any class/function have multiple reasons to change?
+              - OCP: Can new behavior be added without modifying existing code?
+              - LSP: Are inheritance hierarchies sound and substitutable?
+              - ISP: Are interfaces focused or bloated?
+              - DIP: Do high-level modules depend on abstractions, not concretions?
+              - Is coupling between modules unnecessarily tight?
+
+          4.  **Code Quality & Cleanliness**
+              - Are functions reasonably sized (<40-50 lines) and focused?
+              - Are names descriptive and self-documenting?
+              - Is there duplicated code that should be extracted?
+              - Are there magic numbers/strings without named constants?
+              - Is nesting depth excessive? Are early returns used?
+              - Are there dead code, unused imports, or commented-out sections?
+
+          5.  **Design Patterns & Architecture**
+              - Are appropriate patterns applied where they add clarity?
+              - Is there unnecessary complexity or over-engineering?
+              - Does the code respect existing architectural boundaries?
+              - Are there god objects, service locators, or excessive globals?
+
+          6.  **Error Handling & Observability**
+              - Is error handling consistent and meaningful?
+              - Are exceptions swallowed or ignored?
+              - Are error messages actionable?
+
+          7.  **Plan Execution**
+              - Were plans implemented in the correct order?
+              - Is there scope drift — code that implements things not in the plans?
+              - Were changes from earlier plans preserved?
+
           Rules:
-          - Prioritize real bugs, regressions, missing tests, and feature mismatches.
-          - Verify that the plans were implemented in order and without scope drift.
-          - Do not modify files in this node; only review.
+          - Be strict but constructive. Every finding must include: severity, description, evidence (file/line), and a concrete recommendation.
+          - Do not modify files in this node; only review and report.
           - Return valid JSON that follows the schema.
         outputs:
           status:
@@ -230,14 +323,14 @@ steps:
     nodes:
       - id: fine_tune
         kind: agent
-        provider: codex
+        provider: claude
         depends_on: [review_implementation]
         permission:
           write: true
         prompt: |
-          You are the final fine-tuning agent.
+          You are a senior staff engineer and the final quality gate before delivery.
 
-          Apply only the adjustments required by the review.
+          Apply the adjustments required by the review, with the same rigor expected in production code.
 
           Original feature:
           ${inputs.feature}
@@ -251,12 +344,20 @@ steps:
           Review:
           ${nodes.review_implementation.output}
 
-          Rules:
-          - Fix the review findings that are actually relevant.
-          - Keep the scope strictly tied to the feature and the plans.
-          - Do not rewrite the implementation unless it is necessary.
-          - Preserve changes made by previous plans.
-          - Run relevant fast local validations.
+          Quality Checklist (verify after every change):
+
+          1.  **Fix ALL critical and high-severity findings** from the review.
+          2.  **Fix medium-severity findings** unless they would require a large rewrite that is out of scope.
+          3.  **Preserve SOLID compliance**: do not introduce new SRP/OCP/LSP/ISP/DIP violations while fixing issues.
+          4.  **Preserve test coverage**: if you modify production code, ensure corresponding tests still pass and remain meaningful.
+          5.  **Do not rewrite the implementation unless necessary**: prefer surgical fixes over broad refactors.
+          6.  **Preserve changes made by previous plans**: do not revert or conflict with earlier implementations.
+          7.  **Keep scope strictly tied to the feature and plans**: do not gold-plate or add unrelated improvements.
+
+          Validation (MANDATORY before finishing):
+          - Run the full test suite for affected areas.
+          - Run linting, type-checking, and formatting tools.
+          - Run coverage checks if available and ensure no drops.
           - Return a concise final summary.
         outputs:
           status:
