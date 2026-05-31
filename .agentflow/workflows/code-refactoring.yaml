@@ -10,19 +10,19 @@ inputs:
   scope:
     type: string
     required: false
-    description: "Optional path or glob to limit the refactoring scope (e.g. src/modules/auth)"
+    # description: "Optional path or glob to limit the refactoring scope (e.g. src/modules/auth)"
   language:
     type: string
     required: false
-    description: "Primary language of the codebase (e.g. python, typescript, go, rust, java)"
+    # description: "Primary language of the codebase (e.g. python, typescript, go, rust, java)"
   test_framework:
     type: string
     required: false
-    description: "Test framework used (e.g. pytest, jest, vitest, gotest, cargo test, junit)"
+    # description: "Test framework used (e.g. pytest, jest, vitest, gotest, cargo test, junit)"
   coverage_tool:
     type: string
     required: false
-    description: "Coverage tool command (e.g. pytest --cov, jest --coverage, go test -cover)"
+    # description: "Coverage tool command (e.g. pytest --cov, jest --coverage, go test -cover)"
 
 defaults:
   timeout: 12000
@@ -51,7 +51,8 @@ steps:
     nodes:
       - id: discover_refactoring_targets
         kind: agent
-        provider: claude
+        provider: codex
+        model: gpt-5.4-mini
         permission:
           write: true
         prompt: |
@@ -189,7 +190,8 @@ steps:
         nodes:
           - id: write_component_tests
             kind: agent
-            provider: claude
+            provider: codex
+            model: gpt-5.4-mini
             permission:
               write: true
             prompt: |
@@ -287,7 +289,8 @@ steps:
         nodes:
           - id: refactor_component
             kind: agent
-            provider: claude
+            provider: codex
+            model: gpt-5.4-mini
             permission:
               write: true
             prompt: |

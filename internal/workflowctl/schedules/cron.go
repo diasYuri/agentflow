@@ -55,7 +55,7 @@ func ValidateExpression(expr string) error {
 		return fmt.Errorf("cron expression must have %d fields: minute hour day month weekday", cronFieldCount)
 	}
 	for idx, field := range fields {
-		if _, err := parseCronField(field, cronFieldSpecByIndex(idx)); err != nil {
+		if _, err := parseCronField(field, cronFieldSpecByIndex(idx), idx); err != nil {
 			return fmt.Errorf("invalid cron field %d (%q): %w", idx+1, field, err)
 		}
 	}
@@ -78,7 +78,7 @@ func Matches(now time.Time, expr string) (bool, error) {
 		allowed[4] = 7
 	}
 	for idx, field := range fields {
-		set, err := parseCronField(field, cronFieldSpecByIndex(idx))
+		set, err := parseCronField(field, cronFieldSpecByIndex(idx), idx)
 		if err != nil {
 			return false, err
 		}
@@ -89,7 +89,7 @@ func Matches(now time.Time, expr string) (bool, error) {
 	return true, nil
 }
 
-func parseCronField(field string, spec cronFieldSpec) (cronValueSet, error) {
+func parseCronField(field string, spec cronFieldSpec, fieldIndex int) (cronValueSet, error) {
 	field = strings.TrimSpace(field)
 	if field == "" {
 		return cronValueSet{}, fmt.Errorf("empty field")
@@ -140,7 +140,7 @@ func parseCronField(field string, spec cronFieldSpec) (cronValueSet, error) {
 			set.values[value] = struct{}{}
 		}
 		// Sunday can be represented as 0 or 7 in cron; store both for matching.
-		if idx == 4 {
+		if fieldIndex == 4 {
 			if _, ok := set.values[0]; ok {
 				set.values[7] = struct{}{}
 			}

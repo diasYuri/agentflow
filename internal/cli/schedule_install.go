@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
-	"github.com/diasYuri/agentflow/internal/workflowctl/schedules"
 )
 
 type scheduleDispatcherInstaller interface {
