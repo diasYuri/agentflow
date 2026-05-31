@@ -15,21 +15,10 @@ import (
 
 	yamlrepo "github.com/diasYuri/agentflow/internal/adapters/yaml"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
+	"github.com/diasYuri/agentflow/internal/workflowctl/definitions"
+	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
+	"github.com/diasYuri/agentflow/internal/workflowctl/refs"
 )
-
-type workflowDefinitionRoot struct {
-	path   string
-	source string
-}
-
-type workflowDefinitionSummary struct {
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Description string `json:"description,omitempty"`
-	NodeCount   int    `json:"node_count"`
-	Path        string `json:"path"`
-	Source      string `json:"source"`
-}
 
 type workflowDefinitionMetadata struct {
 	Name        string `json:"name"`
@@ -90,7 +79,7 @@ func newWorkflowListCommand(opts *options) *cobra.Command {
 			if outputFormat != string(workflowOutputText) && outputFormat != string(workflowOutputJSON) {
 				return fmt.Errorf("unsupported output format %q", outputFormat)
 			}
-			definitions, err := listWorkflowDefinitions(local.project)
+			definitions, err := listWorkflowDefinitions(cmd.Context(), local.project)
 			if err != nil {
 				return err
 			}
@@ -103,88 +92,23 @@ func newWorkflowListCommand(opts *options) *cobra.Command {
 	return cmd
 }
 
-func listWorkflowDefinitions(projectName string) ([]workflowDefinitionSummary, error) {
-	roots, err := workflowDefinitionRoots(projectName)
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]struct{})
-	var definitions []workflowDefinitionSummary
-	for _, root := range roots {
-		entries, err := os.ReadDir(root.path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, fmt.Errorf("read workflow definitions %s: %w", root.path, err)
-		}
-		for _, entry := range entries {
-			if entry.IsDir() || !isWorkflowDefinitionFile(entry.Name()) {
-				continue
-			}
-			path := filepath.Join(root.path, entry.Name())
-			spec, err := yamlrepo.DecodeWorkflow(path)
-			if err != nil {
-				continue
-			}
-			if spec.Name == "" {
-				continue
-			}
-			if _, ok := seen[spec.Name]; ok {
-				continue
-			}
-			seen[spec.Name] = struct{}{}
-			definitions = append(definitions, workflowDefinitionSummary{
-				Name:        spec.Name,
-				Version:     spec.Version,
-				Description: spec.Description,
-				NodeCount:   len(spec.Nodes),
-				Path:        path,
-				Source:      root.source,
-			})
-		}
-	}
-	sort.SliceStable(definitions, func(i, j int) bool {
-		return definitions[i].Name < definitions[j].Name
-	})
-	return definitions, nil
-}
-
-func workflowDefinitionRoots(projectName string) ([]workflowDefinitionRoot, error) {
+func listWorkflowDefinitions(ctx context.Context, projectName string) ([]definitions.Summary, error) {
 	projectName = strings.TrimSpace(projectName)
-	var roots []workflowDefinitionRoot
+	var projectPath, cwd, home string
 	if projectName != "" {
 		project, err := newCLIProjectRegistry().Resolve(projectName)
 		if err != nil {
 			return nil, err
 		}
-		roots = append(roots, workflowDefinitionRoot{
-			path:   filepath.Join(project.Path, ".agentflow", "workflows"),
-			source: "project",
-		})
-	} else {
-		localRoot := filepath.Join(".agentflow", "workflows")
-		if cwd, err := os.Getwd(); err == nil {
-			localRoot = filepath.Join(cwd, localRoot)
-		}
-		roots = append(roots, workflowDefinitionRoot{path: filepath.Clean(localRoot), source: "local"})
+		projectPath = project.Path
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		roots = append(roots, workflowDefinitionRoot{path: filepath.Join(home, ".agentflow", "workflows"), source: "global"})
+	if d, err := os.Getwd(); err == nil {
+		cwd = d
 	}
-	if _, err := os.Stat("samples/workflows"); err == nil {
-		roots = append(roots, workflowDefinitionRoot{path: "samples/workflows", source: "samples"})
+	if h, err := os.UserHomeDir(); err == nil {
+		home = h
 	}
-	return roots, nil
-}
-
-func isWorkflowDefinitionFile(name string) bool {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".yaml", ".yml":
-		return true
-	default:
-		return false
-	}
+	return definitions.List(ctx, paths.DefinitionRoots(projectPath, cwd, home))
 }
 
 func loadWorkflowDefinitionDetail(ctx context.Context, ref string, opts *options) (workflowDefinitionDetail, error) {
@@ -229,8 +153,8 @@ func loadWorkflowDefinitionDetail(ctx context.Context, ref string, opts *options
 }
 
 func resolveWorkflowDefinitionRef(ctx context.Context, ref string, projectName string) (string, error) {
-	resolvedRef, err := resolveWorkflowRefForCLI(ref, projectName)
-	if err == nil && isWorkflowPath(resolvedRef) {
+	resolvedRef, err := refs.NewResolver(newCLIProjectRegistry()).Resolve(ref, projectName)
+	if err == nil && paths.IsWorkflowPath(resolvedRef) {
 		return resolvedRef, nil
 	}
 	if err != nil && strings.TrimSpace(projectName) != "" {
@@ -243,7 +167,7 @@ func resolveWorkflowDefinitionRef(ctx context.Context, ref string, projectName s
 			return sourcePath, nil
 		}
 	}
-	definitions, listErr := listWorkflowDefinitions(projectName)
+	definitions, listErr := listWorkflowDefinitions(ctx, projectName)
 	if listErr != nil {
 		if err != nil {
 			return "", err
@@ -261,7 +185,7 @@ func resolveWorkflowDefinitionRef(ctx context.Context, ref string, projectName s
 	return "", fmt.Errorf("workflow %q not found", ref)
 }
 
-func renderWorkflowDefinitions(w io.Writer, definitions []workflowDefinitionSummary, format string, noColor bool, interactive bool) error {
+func renderWorkflowDefinitions(w io.Writer, definitions []definitions.Summary, format string, noColor bool, interactive bool) error {
 	if workflowOutputFormat(format) == workflowOutputJSON {
 		data, err := json.Marshal(definitions)
 		if err != nil {

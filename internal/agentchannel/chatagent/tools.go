@@ -13,6 +13,7 @@ import (
 	"github.com/diasYuri/agentflow/internal/core/runtime/handlers"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
 	"github.com/diasYuri/agentflow/internal/daemon"
+	"github.com/diasYuri/agentflow/internal/workflowctl/definitions"
 )
 
 type ProjectClient interface {
@@ -154,7 +155,7 @@ func newListWorkflowsTool(env *ToolEnvironment) Tool {
 		if err := decodeToolInput(raw, &in); err != nil {
 			return nil, err
 		}
-		if localDefinitions, err := listProjectWorkflows(env.ProjectPath); err != nil {
+		if localDefinitions, err := listProjectWorkflows(ctx, env.ProjectPath); err != nil {
 			return nil, err
 		} else if len(localDefinitions) > 0 {
 			return listWorkflowsOutput{Definitions: localDefinitions}, nil
@@ -164,7 +165,7 @@ func newListWorkflowsTool(env *ToolEnvironment) Tool {
 			return nil, err
 		}
 		if len(daemonDefinitions) == 0 {
-			return listWorkflowsOutput{Definitions: []projectWorkflowSummary{}}, nil
+			return listWorkflowsOutput{Definitions: []definitions.Summary{}}, nil
 		}
 		return listWorkflowsOutput{Definitions: daemonDefinitions}, nil
 	}
@@ -244,7 +245,7 @@ func newDescribeWorkflowTool(env *ToolEnvironment) Tool {
 		}
 		return describeWorkflowOutput{
 			Definition:     resp.WorkflowDefinition,
-			RequiredInputs: requiredWorkflowInputs(resp.WorkflowDefinition.Inputs),
+			RequiredInputs: definitions.RequiredInputs(resp.WorkflowDefinition.Inputs),
 		}, nil
 	}
 	return Tool{

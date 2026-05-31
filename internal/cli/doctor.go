@@ -14,6 +14,7 @@ import (
 
 	"github.com/diasYuri/agentflow/internal/daemon"
 	"github.com/diasYuri/agentflow/internal/version"
+	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
 )
 
 // doctorDeps abstracts external dependencies so checks stay testable.
@@ -40,7 +41,7 @@ func defaultDoctorDeps() doctorDeps {
 		writeFile:      os.WriteFile,
 		remove:         os.Remove,
 		daemonStatus:   defaultDoctorDaemonStatus,
-		findAgentflowd: findAgentflowd,
+		findAgentflowd: func() (string, error) { return paths.FindBinary("agentflowd", "AGENTFLOWD_PATH") },
 		userHomeDir:    os.UserHomeDir,
 		workflowFiles:  defaultWorkflowFiles,
 		validateWorkflow: func(ctx context.Context, ref string) error {

@@ -1,17 +1,14 @@
 package chatagent
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
-	yamlrepo "github.com/diasYuri/agentflow/internal/adapters/yaml"
-	"github.com/diasYuri/agentflow/internal/core/workflow"
 	"github.com/diasYuri/agentflow/internal/daemon"
+	"github.com/diasYuri/agentflow/internal/workflowctl/definitions"
 )
 
 func describeLocalWorkflowDefinition(ctx context.Context, env *ToolEnvironment, ref string) (describeWorkflowOutput, bool, error) {
@@ -31,38 +28,27 @@ func describeLocalWorkflowDefinition(ctx context.Context, env *ToolEnvironment, 
 		roots = append(roots, filepath.Join(home, ".agentflow", "workflows"))
 	}
 
-	repo := yamlrepo.NewWorkflowRepository(roots...)
-	spec, sourcePath, err := repo.Load(ctx, ref)
+	detail, ok, err := definitions.Describe(ctx, ref, roots)
 	if err != nil {
-		if isMissingWorkflowDefinitionError(err) {
-			return describeWorkflowOutput{}, false, nil
-		}
-		return describeWorkflowOutput{}, false, fmt.Errorf("describe workflow %s: %w", ref, err)
+		return describeWorkflowOutput{}, false, err
 	}
-
-	plan, err := workflow.BuildPlan(*spec)
-	if err != nil {
-		return describeWorkflowOutput{}, false, fmt.Errorf("describe workflow %s: %w", ref, err)
-	}
-
-	var graph bytes.Buffer
-	if err := workflow.WriteMermaidGraph(&graph, plan); err != nil {
-		return describeWorkflowOutput{}, false, fmt.Errorf("describe workflow %s: %w", ref, err)
+	if !ok {
+		return describeWorkflowOutput{}, false, nil
 	}
 
 	return describeWorkflowOutput{
 		Definition: daemon.WorkflowDefinition{
-			ID:          sourcePath,
-			Name:        spec.Name,
-			Version:     spec.Version,
-			Description: spec.Description,
-			Inputs:      spec.Inputs,
-			Outputs:     spec.Outputs,
-			Graph:       graph.String(),
-			Order:       plan.Order,
-			Spec:        *spec,
+			ID:          detail.Path,
+			Name:        detail.Name,
+			Version:     detail.Version,
+			Description: detail.Description,
+			Inputs:      detail.Inputs,
+			Outputs:     detail.Outputs,
+			Graph:       detail.Graph,
+			Order:       detail.Order,
+			Spec:        detail.Spec,
 		},
-		RequiredInputs: requiredWorkflowInputs(spec.Inputs),
+		RequiredInputs: definitions.RequiredInputs(detail.Inputs),
 	}, true, nil
 }
 
@@ -82,26 +68,4 @@ func loadWorkflowDefinitionForTool(ctx context.Context, env *ToolEnvironment, re
 		return daemon.WorkflowDefinition{}, false, fmt.Errorf("load workflow definition %s: %w", ref, err)
 	}
 	return resp.WorkflowDefinition, true, nil
-}
-
-func requiredWorkflowInputs(inputs map[string]workflow.InputSpec) []string {
-	if len(inputs) == 0 {
-		return nil
-	}
-	required := make([]string, 0, len(inputs))
-	for name, input := range inputs {
-		if input.Required {
-			required = append(required, name)
-		}
-	}
-	sort.Strings(required)
-	return required
-}
-
-func isMissingWorkflowDefinitionError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "not found") || strings.Contains(msg, "does not exist") || os.IsNotExist(err)
 }

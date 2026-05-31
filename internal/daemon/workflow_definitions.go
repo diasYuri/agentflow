@@ -16,6 +16,7 @@ import (
 
 	"github.com/diasYuri/agentflow/internal/core/ports"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
+	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
 )
 
 var ErrWorkflowDefinitionConflict = errors.New("workflow definition conflict")
@@ -466,17 +467,7 @@ func (r compositeWorkflowRepository) Load(ctx context.Context, ref string) (*wor
 }
 
 func isWorkflowPathRef(ref string) bool {
-	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(ref)))
-	if ext != ".yaml" && ext != ".yml" && ext != ".json" {
-		return false
-	}
-	if strings.Contains(ref, string(filepath.Separator)) || filepath.IsAbs(ref) {
-		return true
-	}
-	if _, err := os.Stat(ref); err == nil {
-		return true
-	}
-	return false
+	return paths.IsWorkflowPath(ref)
 }
 
 func defaultWorkflowDefinitionRoot() string {

@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
+	"github.com/diasYuri/agentflow/internal/workflowctl/schedules"
 )
 
 type scheduleDispatcherInstaller interface {
@@ -25,7 +28,7 @@ var newScheduleDispatcherInstaller = func() scheduleDispatcherInstaller {
 }
 
 func ensureScheduleDispatcherInstalled(ctx context.Context) error {
-	binaryPath, err := findAgentflowBinary()
+	binaryPath, err := paths.FindBinary("agentflow", "AGENTFLOW_PATH")
 	if err != nil {
 		return err
 	}
@@ -263,21 +266,4 @@ func ensureTrailingNewline(content string) string {
 		return ""
 	}
 	return content + "\n"
-}
-
-func findAgentflowBinary() (string, error) {
-	if path := os.Getenv("AGENTFLOW_PATH"); path != "" {
-		return path, nil
-	}
-	if path, err := exec.LookPath("agentflow"); err == nil {
-		return path, nil
-	}
-	self, err := os.Executable()
-	if err == nil {
-		base := filepath.Base(self)
-		if base == "agentflow" {
-			return self, nil
-		}
-	}
-	return "", fmt.Errorf("agentflow binary not found; build and install it or set AGENTFLOW_PATH")
 }

@@ -23,6 +23,9 @@ import (
 	"github.com/diasYuri/agentflow/internal/daemon"
 	tuiapp "github.com/diasYuri/agentflow/internal/tui/app"
 	"github.com/diasYuri/agentflow/internal/tui/theme"
+	"github.com/diasYuri/agentflow/internal/workflowctl/inputs"
+	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
+	"github.com/diasYuri/agentflow/internal/workflowctl/refs"
 )
 
 type options struct {
@@ -113,7 +116,7 @@ func newValidateCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ref, err := resolveWorkflowRefForCLI(args[0], opts.project)
+			ref, err := refs.NewResolver(newCLIProjectRegistry()).Resolve(args[0], opts.project)
 			if err != nil {
 				return err
 			}
@@ -144,7 +147,7 @@ func newGraphCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ref, err := resolveWorkflowRefForCLI(args[0], local.project)
+			ref, err := refs.NewResolver(newCLIProjectRegistry()).Resolve(args[0], local.project)
 			if err != nil {
 				return err
 			}
@@ -191,7 +194,11 @@ func newRunCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			inputs, vars, err := parseInputsAndVars(&local)
+			parsedInputs, err := inputs.Parse(local.inputs, local.inputJSON)
+			if err != nil {
+				return err
+			}
+			vars, err := inputs.ParseVars(local.vars)
 			if err != nil {
 				return err
 			}
@@ -200,7 +207,7 @@ func newRunCommand(opts *options) *cobra.Command {
 				return err
 			}
 			result, err := uc.Run(cmd.Context(), runworkflow.RunOptions{
-				WorkflowRef: ref, Inputs: inputs, Vars: vars, MaxConcurrency: local.maxConcurrency,
+				WorkflowRef: ref, Inputs: parsedInputs, Vars: vars, MaxConcurrency: local.maxConcurrency,
 				WorkingDir: workingDir, DryRun: local.dryRun, Tag: local.tag,
 			})
 			if result.RunID != "" {
@@ -353,7 +360,11 @@ func newWorkflowRunCommand(opts *options) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				inputs, vars, err := parseInputsAndVars(&local)
+				parsedInputs, err := inputs.Parse(local.inputs, local.inputJSON)
+				if err != nil {
+					return err
+				}
+				vars, err := inputs.ParseVars(local.vars)
 				if err != nil {
 					return err
 				}
@@ -362,7 +373,7 @@ func newWorkflowRunCommand(opts *options) *cobra.Command {
 					return err
 				}
 				result, err := uc.Run(cmd.Context(), runworkflow.RunOptions{
-					WorkflowRef: ref, Inputs: inputs, Vars: vars, MaxConcurrency: local.maxConcurrency,
+					WorkflowRef: ref, Inputs: parsedInputs, Vars: vars, MaxConcurrency: local.maxConcurrency,
 					WorkingDir: workingDir, DryRun: local.dryRun, Tag: local.tag,
 				})
 				if result.RunID != "" {
@@ -787,7 +798,7 @@ func newDaemonStartCommand(opts *options) *cobra.Command {
 				))
 				return nil
 			}
-			path, err := findAgentflowd()
+			path, err := paths.FindBinary("agentflowd", "AGENTFLOWD_PATH")
 			if err != nil {
 				return err
 			}
@@ -918,22 +929,22 @@ func buildUseCase(opts *options) (*runworkflow.RunWorkflowUseCase, error) {
 
 func daemonProviderEnv(base []string, opts *options) ([]string, error) {
 	env := append([]string{}, base...)
-	if path, err := resolvePathForDaemon(opts.codexPath); err != nil {
+	if path, err := paths.ResolveAbsolute(opts.codexPath); err != nil {
 		return nil, err
 	} else if path != "" {
 		env = append(env, "AGENTFLOW_CODEX_PATH="+path)
 	}
-	if path, err := resolvePathForDaemon(opts.claudePath); err != nil {
+	if path, err := paths.ResolveAbsolute(opts.claudePath); err != nil {
 		return nil, err
 	} else if path != "" {
 		env = append(env, "AGENTFLOW_CLAUDE_PATH="+path)
 	}
-	if path, err := resolvePathForDaemon(opts.piPath); err != nil {
+	if path, err := paths.ResolveAbsolute(opts.piPath); err != nil {
 		return nil, err
 	} else if path != "" {
 		env = append(env, "AGENTFLOW_PI_PATH="+path)
 	}
-	if path, err := resolvePathForDaemon(opts.fakeProviderPath); err != nil {
+	if path, err := paths.ResolveAbsolute(opts.fakeProviderPath); err != nil {
 		return nil, err
 	} else if path != "" {
 		env = append(env, "AGENTFLOW_FAKE_PROVIDER_PATH="+path)
@@ -957,34 +968,8 @@ func newCLIProjectRegistry() *app.ProjectRegistry {
 	return app.NewProjectRegistry(app.NewJSONProjectStore(app.DefaultProjectsPath()))
 }
 
-func isWorkflowPath(ref string) bool {
-	ext := strings.ToLower(filepath.Ext(ref))
-	if ext != ".yaml" && ext != ".yml" {
-		return false
-	}
-	if strings.Contains(ref, string(filepath.Separator)) || filepath.IsAbs(ref) {
-		return true
-	}
-	if _, err := os.Stat(ref); err == nil {
-		return true
-	}
-	return false
-}
-
-func resolveWorkflowRefForCLI(workflowRef, projectName string) (string, error) {
-	projectName = strings.TrimSpace(projectName)
-	if projectName == "" || isWorkflowPath(workflowRef) {
-		return workflowRef, nil
-	}
-	project, err := newCLIProjectRegistry().Resolve(projectName)
-	if err != nil {
-		return "", err
-	}
-	return app.ResolveWorkflowRef(app.Project{Name: project.Name, Path: project.Path}, workflowRef)
-}
-
 func resolveWorkflowRunContext(cmd *cobra.Command, workflowRef string, opts *options) (string, string, error) {
-	resolvedRef, err := resolveWorkflowRefForCLI(workflowRef, opts.project)
+	resolvedRef, err := refs.NewResolver(newCLIProjectRegistry()).Resolve(workflowRef, opts.project)
 	if err != nil {
 		return "", "", err
 	}
@@ -999,7 +984,7 @@ func resolveWorkflowRunContext(cmd *cobra.Command, workflowRef string, opts *opt
 		}
 		workingDir = project.Path
 	}
-	normalizedWorkingDir, err := daemonWorkingDir(workingDir)
+	normalizedWorkingDir, err := paths.ResolveAbsolute(workingDir)
 	if err != nil {
 		return "", "", err
 	}
@@ -1007,7 +992,7 @@ func resolveWorkflowRunContext(cmd *cobra.Command, workflowRef string, opts *opt
 }
 
 func resolveDaemonWorkflowRef(ctx context.Context, ref string) (string, error) {
-	if isWorkflowPath(ref) {
+	if paths.IsWorkflowPath(ref) {
 		abs, err := filepath.Abs(ref)
 		if err != nil {
 			return "", fmt.Errorf("resolve workflow path %q: %w", ref, err)
@@ -1023,10 +1008,11 @@ func resolveDaemonWorkflowRef(ctx context.Context, ref string) (string, error) {
 }
 
 func runWorkflowViaDaemon(cmd *cobra.Command, workflowRef string, opts *options) error {
-	inputs, vars, err := parseInputsAndVars(opts)
+	parsedInputs, err := inputs.Parse(opts.inputs, opts.inputJSON)
 	if err != nil {
 		return err
 	}
+	vars, err := inputs.ParseVars(opts.vars)
 	ref, workingDir, err := resolveWorkflowRunContext(cmd, workflowRef, opts)
 	if err != nil {
 		return err
@@ -1035,29 +1021,29 @@ func runWorkflowViaDaemon(cmd *cobra.Command, workflowRef string, opts *options)
 	if err != nil {
 		return err
 	}
-	codexPath, err := resolvePathForDaemon(opts.codexPath)
+	codexPath, err := paths.ResolveAbsolute(opts.codexPath)
 	if err != nil {
 		return err
 	}
-	claudePath, err := resolvePathForDaemon(opts.claudePath)
+	claudePath, err := paths.ResolveAbsolute(opts.claudePath)
 	if err != nil {
 		return err
 	}
-	piPath, err := resolvePathForDaemon(opts.piPath)
+	piPath, err := paths.ResolveAbsolute(opts.piPath)
 	if err != nil {
 		return err
 	}
-	fakeProviderPath, err := resolvePathForDaemon(opts.fakeProviderPath)
+	fakeProviderPath, err := paths.ResolveAbsolute(opts.fakeProviderPath)
 	if err != nil {
 		return err
 	}
-	eventsJSONL, err := resolvePathForDaemon(opts.eventsJSONL)
+	eventsJSONL, err := paths.ResolveAbsolute(opts.eventsJSONL)
 	if err != nil {
 		return err
 	}
 	resp, err := newWorkflowRunClient("").RunWorkflow(cmd.Context(), daemon.RunWorkflowRequest{
 		WorkflowRef:      ref,
-		Inputs:           inputs,
+		Inputs:           parsedInputs,
 		Vars:             vars,
 		MaxConcurrency:   opts.maxConcurrency,
 		WorkingDir:       workingDir,
@@ -1082,7 +1068,11 @@ func runWorkflowDryRun(cmd *cobra.Command, workflowRef string, opts *options) er
 	if err != nil {
 		return err
 	}
-	inputs, vars, err := parseInputsAndVars(opts)
+	parsedInputs, err := inputs.Parse(opts.inputs, opts.inputJSON)
+	if err != nil {
+		return err
+	}
+	vars, err := inputs.ParseVars(opts.vars)
 	if err != nil {
 		return err
 	}
@@ -1092,7 +1082,7 @@ func runWorkflowDryRun(cmd *cobra.Command, workflowRef string, opts *options) er
 	}
 	plan, resolved, err := uc.DryRun(cmd.Context(), runworkflow.RunOptions{
 		WorkflowRef:    ref,
-		Inputs:         inputs,
+		Inputs:         parsedInputs,
 		Vars:           vars,
 		MaxConcurrency: opts.maxConcurrency,
 		WorkingDir:     workingDir,
@@ -1102,7 +1092,6 @@ func runWorkflowDryRun(cmd *cobra.Command, workflowRef string, opts *options) er
 	}
 	return printDryRunResult(cmd.OutOrStdout(), plan, resolved)
 }
-
 func printDryRunResult(w io.Writer, plan workflow.ExecutionPlan, resolved map[string]any) error {
 	out := map[string]any{"workflow": plan.Workflow.Name, "inputs": resolved, "order": plan.Order, "nodes": plan.Nodes}
 	data, err := json.MarshalIndent(out, "", "  ")
@@ -1111,34 +1100,6 @@ func printDryRunResult(w io.Writer, plan workflow.ExecutionPlan, resolved map[st
 	}
 	_, err = fmt.Fprintln(w, string(data))
 	return err
-}
-
-func daemonWorkingDir(workingDir string) (string, error) {
-	if workingDir == "" {
-		return "", nil
-	}
-	if filepath.IsAbs(workingDir) {
-		return filepath.Clean(workingDir), nil
-	}
-	abs, err := filepath.Abs(workingDir)
-	if err != nil {
-		return "", fmt.Errorf("resolve working dir %q: %w", workingDir, err)
-	}
-	return abs, nil
-}
-
-func resolvePathForDaemon(path string) (string, error) {
-	if path == "" {
-		return "", nil
-	}
-	if filepath.IsAbs(path) {
-		return filepath.Clean(path), nil
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("resolve path %q: %w", path, err)
-	}
-	return abs, nil
 }
 
 func printRun(cmd *cobra.Command, run daemon.WorkflowRun, colored bool) {
@@ -1640,80 +1601,6 @@ func padOrTruncate(value string, width int) string {
 		return value[:width]
 	}
 	return value[:width-1] + "…"
-}
-
-func findAgentflowd() (string, error) {
-	if path := os.Getenv("AGENTFLOWD_PATH"); path != "" {
-		return path, nil
-	}
-	if path, err := exec.LookPath("agentflowd"); err == nil {
-		return path, nil
-	}
-	self, err := os.Executable()
-	if err == nil {
-		candidate := filepath.Join(filepath.Dir(self), "agentflowd")
-		if _, statErr := os.Stat(candidate); statErr == nil {
-			return candidate, nil
-		}
-	}
-	return "", fmt.Errorf("agentflowd binary not found in PATH; build it with go build ./cmd/agentflowd")
-}
-
-func parseInputsAndVars(opts *options) (map[string]any, map[string]any, error) {
-	inputs := map[string]any{}
-	if opts.inputJSON != "" {
-		data, err := os.ReadFile(opts.inputJSON)
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := json.Unmarshal(data, &inputs); err != nil {
-			return nil, nil, err
-		}
-	}
-	parsedInputs, err := parsePairs(opts.inputs)
-	if err != nil {
-		return nil, nil, err
-	}
-	for key, value := range parsedInputs {
-		inputs[key] = value
-	}
-	vars, err := parsePairs(opts.vars)
-	if err != nil {
-		return nil, nil, err
-	}
-	return inputs, vars, nil
-}
-
-func parsePairs(pairs []string) (map[string]any, error) {
-	out := map[string]any{}
-	for _, pair := range pairs {
-		key, value, ok := strings.Cut(pair, "=")
-		if !ok || strings.TrimSpace(key) == "" {
-			return nil, fmt.Errorf("invalid key=value pair %q", pair)
-		}
-		out[key] = parseScalar(value)
-	}
-	return out, nil
-}
-
-func parseScalar(value string) any {
-	if value == "true" {
-		return true
-	}
-	if value == "false" {
-		return false
-	}
-	if i, err := strconv.Atoi(value); err == nil {
-		return i
-	}
-	if f, err := strconv.ParseFloat(value, 64); err == nil {
-		return f
-	}
-	var decoded any
-	if err := json.Unmarshal([]byte(value), &decoded); err == nil {
-		return decoded
-	}
-	return value
 }
 
 func newTUICommand() *cobra.Command {

@@ -12,6 +12,9 @@ import (
 
 	yamlrepo "github.com/diasYuri/agentflow/internal/adapters/yaml"
 	"github.com/diasYuri/agentflow/internal/app"
+	"github.com/diasYuri/agentflow/internal/workflowctl/inputs"
+	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
+	"github.com/diasYuri/agentflow/internal/workflowctl/schedules"
 )
 
 type scheduleOutputFormat string
@@ -51,19 +54,21 @@ func newWorkflowScheduleAddCommand(opts *options) *cobra.Command {
 			if strings.TrimSpace(cronExpr) == "" && strings.TrimSpace(every) == "" {
 				return fmt.Errorf("either --cron or --every is required")
 			}
-			if strings.TrimSpace(cronExpr) != "" && strings.TrimSpace(every) != "" {
-				return fmt.Errorf("--cron and --every are mutually exclusive")
-			}
 
 			workflowRef, workingDir, err := resolveScheduledWorkflowRef(cmd, args[0], &local)
 			if err != nil {
 				return err
 			}
-			inputs, vars, err := parseInputsAndVars(&local)
+			parsedInputs, err := inputs.Parse(local.inputs, local.inputJSON)
 			if err != nil {
 				return err
 			}
-			schedule, err := buildScheduleSpec(workflowRef, workingDir, cronExpr, every, inputs, vars, &local)
+			vars, err := inputs.ParseVars(local.vars)
+			if err != nil {
+				return err
+			}
+
+			schedule, err := buildScheduleSpec(workflowRef, workingDir, cronExpr, every, parsedInputs, vars, &local)
 			if err != nil {
 				return err
 			}
@@ -185,46 +190,21 @@ func renderWorkflowSchedules(w io.Writer, schedules []app.Schedule, format strin
 }
 
 func buildScheduleSpec(workflowRef, workingDir, cronExpr, every string, inputs, vars map[string]any, opts *options) (app.Schedule, error) {
-	now := time.Now().UTC()
-	schedule := app.Schedule{
-		ID:             newScheduleID(),
+	return schedules.BuildSpec(schedules.SpecParams{
 		WorkflowRef:    workflowRef,
+		WorkingDir:     workingDir,
+		Cron:           cronExpr,
+		Every:          every,
 		Inputs:         inputs,
 		Vars:           vars,
 		MaxConcurrency: opts.maxConcurrency,
-		WorkingDir:     workingDir,
 		CodexPath:      opts.codexPath,
 		ClaudePath:     opts.claudePath,
 		PiPath:         opts.piPath,
 		LogFormat:      opts.logFormat,
 		EventsJSONL:    opts.eventsJSONL,
 		Tag:            opts.tag,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-		Enabled:        true,
-	}
-	switch {
-	case strings.TrimSpace(cronExpr) != "":
-		if err := validateCronExpression(cronExpr); err != nil {
-			return app.Schedule{}, err
-		}
-		schedule.ScheduleType = "cron"
-		schedule.Cron = normalizeCronExpression(cronExpr)
-	case strings.TrimSpace(every) != "":
-		duration, err := time.ParseDuration(strings.TrimSpace(every))
-		if err != nil {
-			return app.Schedule{}, fmt.Errorf("parse --every duration %q: %w", every, err)
-		}
-		if duration < time.Minute {
-			return app.Schedule{}, fmt.Errorf("--every must be at least 1m")
-		}
-		schedule.ScheduleType = "every"
-		schedule.Every = duration.String()
-		schedule.NextRunAt = ceilMinute(now.Add(duration))
-	default:
-		return app.Schedule{}, fmt.Errorf("either --cron or --every is required")
-	}
-	return schedule, nil
+	})
 }
 
 func resolveScheduledWorkflowRef(cmd *cobra.Command, workflowRef string, opts *options) (string, string, error) {
@@ -235,7 +215,7 @@ func resolveScheduledWorkflowRef(cmd *cobra.Command, workflowRef string, opts *o
 	if filepath.IsAbs(ref) {
 		return filepath.Clean(ref), workingDir, nil
 	}
-	if isWorkflowPath(ref) {
+	if paths.IsWorkflowPath(ref) {
 		abs, err := filepath.Abs(ref)
 		if err != nil {
 			return "", "", fmt.Errorf("resolve workflow path %q: %w", ref, err)

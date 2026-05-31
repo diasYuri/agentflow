@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	"github.com/diasYuri/agentflow/internal/daemon"
+	"github.com/diasYuri/agentflow/internal/workflowctl/definitions"
 	"github.com/spf13/cobra"
 )
 
@@ -214,7 +215,7 @@ nodes:
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	var definitions []workflowDefinitionSummary
+	var definitions []definitions.Summary
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &definitions); err != nil {
 		t.Fatalf("invalid json: %v\n%s", err, out.String())
 	}
