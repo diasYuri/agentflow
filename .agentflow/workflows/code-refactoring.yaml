@@ -202,13 +202,16 @@ steps:
               BEFORE it is refactored. These tests will act as a safety net: they must pass
               now and continue to pass after the refactoring is complete without any changes.
 
+              The current item is a JSON object with the fields:
+              - component_id
+              - file_paths
+              - category
+              - severity
+              - description
+              - recommended_strategy
+
               Component to test:
-              - component_id: ${item.component_id}
-              - files: ${item.file_paths}
-              - category: ${item.category}
-              - severity: ${item.severity}
-              - description: ${item.description}
-              - recommended_strategy: ${item.recommended_strategy}
+              ${item}
 
               Test Framework: ${inputs.test_framework}
               Coverage Tool: ${inputs.coverage_tool}
@@ -302,14 +305,17 @@ steps:
               step are the contract you must honor. Every single test must continue to
               pass without any modification.
 
+              The current item is a JSON object with the fields:
+              - component_id
+              - file_paths
+              - category
+              - severity
+              - description
+              - rationale
+              - recommended_strategy
+
               Component to refactor:
-              - component_id: ${item.component_id}
-              - files: ${item.file_paths}
-              - category: ${item.category}
-              - severity: ${item.severity}
-              - description: ${item.description}
-              - rationale: ${item.rationale}
-              - recommended_strategy: ${item.recommended_strategy}
+              ${item}
 
               Language: ${inputs.language}
               Test Framework: ${inputs.test_framework}
@@ -418,7 +424,7 @@ steps:
                 summary:
                   type: string
 
-  validate_all:
+  run_full_test_suite:
     nodes:
       - id: run_full_test_suite
         kind: bash
@@ -446,6 +452,8 @@ steps:
           fi
           echo "=== Full test suite passed ==="
 
+  run_full_coverage:
+    nodes:
       - id: run_full_coverage
         kind: bash
         depends_on: [refactor_components]
@@ -472,6 +480,8 @@ steps:
           fi
           echo "=== Coverage report complete ==="
 
+  validate_refactoring:
+    nodes:
       - id: validate_refactoring
         kind: agent
         provider: claude

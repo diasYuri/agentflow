@@ -231,6 +231,26 @@ func TestGoalV2WorkflowValidates(t *testing.T) {
 	}
 }
 
+func TestCodeRefactoringWorkflowLoads(t *testing.T) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve test path")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	path := filepath.Join(root, ".agentflow", "workflows", "code-refactoring.yaml")
+
+	spec, err := decodeWorkflow(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Name != "refactor" {
+		t.Fatalf("expected refactor workflow, got %q", spec.Name)
+	}
+	if len(spec.Nodes) != 6 {
+		t.Fatalf("expected 6 expanded nodes, got %d", len(spec.Nodes))
+	}
+}
+
 func TestDecodeWorktreeTrue(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "worktree-true.yaml")
