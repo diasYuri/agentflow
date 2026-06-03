@@ -46,6 +46,7 @@ type ExecutionState struct {
 	worktreeBaseCommit    string
 	worktree              coreports.Worktree
 	tag                   string
+	pauseReason           corerun.PauseReason
 	approvalNodeID        string
 	approvalMessage       string
 }
@@ -351,7 +352,17 @@ func (s *ExecutionState) spawn(plan coreworkflow.ExecutionPlan, path []string) *
 		worktreeBaseCommit:    s.worktreeBaseCommit,
 		worktree:              s.worktree,
 		tag:                   s.tag,
+		pauseReason:           s.pauseReason,
+		approvalNodeID:        s.approvalNodeID,
+		approvalMessage:       s.approvalMessage,
 	}
+}
+
+func (s *ExecutionState) root() *ExecutionState {
+	for s != nil && s.parent != nil {
+		s = s.parent
+	}
+	return s
 }
 
 func (e *Executor) recordNode(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec, result corerun.NodeResult) {
@@ -491,7 +502,7 @@ func (e *Executor) finish(ctx context.Context, plan coreworkflow.ExecutionPlan, 
 		_ = e.svc.Extensions.CloseRun(persistCtx, state.runID)
 	}
 	var wtMeta corerun.WorktreeMetadata
-	var pauseReason corerun.PauseReason
+	pauseReason := state.pauseReason
 	if state.worktreeEnabled && e.svc.Worktrees != nil && state.worktree.Path != "" {
 		switch status {
 		case corerun.RunSuccess:

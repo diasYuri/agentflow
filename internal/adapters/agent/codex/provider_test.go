@@ -1,9 +1,12 @@
 package codex
 
 import (
+	"context"
 	"testing"
 
 	codexsdk "github.com/diasYuri/go-codex-sdk"
+
+	"github.com/diasYuri/agentflow/internal/core/ports"
 )
 
 func TestNormalizeSandboxMode(t *testing.T) {
@@ -45,5 +48,17 @@ func TestMergeCodexEnvPreservesProcessEnv(t *testing.T) {
 	}
 	if env["OPENAI_API_KEY"] != "from-workflow" {
 		t.Fatalf("workflow env did not override process env: %#v", env["OPENAI_API_KEY"])
+	}
+}
+
+func TestRunRejectsEmptyPrompt(t *testing.T) {
+	provider := New("/path/that/should/not/be/used")
+
+	_, err := provider.Run(context.Background(), ports.AgentRequest{})
+	if err == nil {
+		t.Fatal("expected error for empty prompt")
+	}
+	if err.Error() != "prompt is required" {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

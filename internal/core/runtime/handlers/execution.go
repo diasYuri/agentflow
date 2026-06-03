@@ -392,13 +392,13 @@ func (e *Executor) executeNodes(ctx context.Context, state *ExecutionState, plan
 		return fmt.Errorf("checkpoint cursor %d is outside execution plan", startCursor)
 	}
 	for pc := startCursor; pc < len(plan.Order); {
+		state.cursor = pc
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if state.parent == nil && state.pause != nil && state.pause.Requested() {
+		if state.pause != nil && state.pause.Requested() {
 			return e.pauseManual(ctx, state, pc)
 		}
-		state.cursor = pc
 		if err := e.saveCheckpoint(ctx, state, true, pc, "", ""); err != nil {
 			return err
 		}
@@ -461,7 +461,10 @@ func (e *Executor) executeNodes(ctx context.Context, state *ExecutionState, plan
 			}
 			return errRunWaitingApproval
 		}
-		result := e.executeNode(ctx, state, node)
+		result, err := e.executeNode(ctx, state, node)
+		if err != nil {
+			return err
+		}
 		e.recordNode(ctx, state, node, result)
 		if isFailure(result.Status) && !node.ContinueOnError {
 			if plan.Workflow.Execution.PauseWhenFail {
@@ -499,16 +502,28 @@ func (e *Executor) executeNodes(ctx context.Context, state *ExecutionState, plan
 }
 
 func (e *Executor) pauseOnFailure(ctx context.Context, state *ExecutionState, cursor int, nodeID string) error {
-	_ = e.emitState(ctx, state, corerun.Event{Type: "run.pausing", NodeID: nodeID, Data: map[string]any{"reason": corerun.PauseReasonPauseWhenFail}})
-	if err := e.saveCheckpoint(ctx, state, true, cursor, nodeID, corerun.PauseReasonPauseWhenFail); err != nil {
+	root := state.root()
+	root.pauseReason = corerun.PauseReasonPauseWhenFail
+	event := corerun.Event{Type: "run.pausing", NodeID: nodeID, Data: map[string]any{"reason": corerun.PauseReasonPauseWhenFail}}
+	if len(state.path) > 0 {
+		event.Path = append([]string(nil), state.path...)
+	}
+	_ = e.emitState(ctx, root, event)
+	if err := e.saveCheckpoint(ctx, root, true, cursor, nodeID, corerun.PauseReasonPauseWhenFail); err != nil {
 		return err
 	}
 	return errRunPaused
 }
 
 func (e *Executor) pauseManual(ctx context.Context, state *ExecutionState, cursor int) error {
-	_ = e.emitState(ctx, state, corerun.Event{Type: "run.pausing", Data: map[string]any{"reason": corerun.PauseReasonManual, "cursor": cursor}})
-	if err := e.saveCheckpoint(ctx, state, true, cursor, "", corerun.PauseReasonManual); err != nil {
+	root := state.root()
+	root.pauseReason = corerun.PauseReasonManual
+	event := corerun.Event{Type: "run.pausing", Data: map[string]any{"reason": corerun.PauseReasonManual, "cursor": cursor}}
+	if len(state.path) > 0 {
+		event.Path = append([]string(nil), state.path...)
+	}
+	_ = e.emitState(ctx, root, event)
+	if err := e.saveCheckpoint(ctx, root, true, cursor, "", corerun.PauseReasonManual); err != nil {
 		return err
 	}
 	return errRunPaused
@@ -529,7 +544,10 @@ func (e *Executor) requestApproval(ctx context.Context, state *ExecutionState, c
 	_ = e.emitState(ctx, state, corerun.Event{Type: "run.wait_approval", NodeID: node.ID, Data: eventData})
 	_ = e.emitState(ctx, state, corerun.Event{Type: "node.approval.requested", NodeID: node.ID, Data: eventData})
 	state.addTimeline(corerun.TimelineEntry{Timestamp: e.now(), Type: "run.wait_approval", NodeID: node.ID})
-	if err := e.saveApprovalCheckpoint(ctx, state, cursor+1, approval); err != nil {
+	root := state.root()
+	root.approvalNodeID = node.ID
+	root.approvalMessage = message
+	if err := e.saveApprovalCheckpoint(ctx, root, cursor+1, approval); err != nil {
 		return err
 	}
 	return errRunWaitingApproval
@@ -553,17 +571,17 @@ func (e *Executor) resolveGoToIf(node coreworkflow.NodeSpec, state *ExecutionSta
 	return target, nil
 }
 
-func (e *Executor) executeNode(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec) corerun.NodeResult {
+func (e *Executor) executeNode(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec) (corerun.NodeResult, error) {
 	if node.Kind == coreworkflow.NodeKindMap {
 		return e.executeMap(ctx, state, node)
 	}
 	if node.ForEach != "" {
 		return e.executeExpanded(ctx, state, node)
 	}
-	return e.executeSingle(ctx, state, node, "", nil, nil, nil)
+	return e.executeSingle(ctx, state, node, "", nil, nil, nil), nil
 }
 
-type fanOutRunner func(ctx context.Context, index int, item any, instanceID string) corerun.NodeResult
+type fanOutRunner func(ctx context.Context, index int, item any, instanceID string) (corerun.NodeResult, error)
 
 func (e *Executor) executeFanOut(
 	ctx context.Context,
@@ -576,16 +594,23 @@ func (e *Executor) executeFanOut(
 	finalPath []string,
 	instanceEventPath func(index int, instanceID string) []string,
 	runItem fanOutRunner,
-) corerun.NodeResult {
+) (corerun.NodeResult, error) {
 	local := semaphore.NewWeighted(int64(localConcurrency))
 	results := make([]corerun.NodeResult, len(items))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	cancelCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var controlErr error
 
 	for i, item := range items {
 		instanceID := fmt.Sprintf("%04d", i)
+		mu.Lock()
+		stopped := controlErr != nil
+		mu.Unlock()
+		if stopped {
+			break
+		}
 		if failFast && cancelCtx.Err() != nil {
 			results[i] = corerun.NodeResult{RunID: state.runID, NodeID: node.ID, InstanceID: instanceID, Status: corerun.NodeCancelled, Error: cancelCtx.Err().Error(), Path: append([]string(nil), cancelResultPath...)}
 			continue
@@ -606,7 +631,25 @@ func (e *Executor) executeFanOut(
 			}
 			_ = e.emitState(cancelCtx, state, startedEvent)
 			state.addTimeline(corerun.TimelineEntry{Timestamp: startedAt, Type: "node.instance.started", NodeID: node.ID, InstanceID: instanceID})
-			result := runItem(cancelCtx, index, item, instanceID)
+			result, err := runItem(cancelCtx, index, item, instanceID)
+			if err != nil {
+				if errors.Is(err, errRunPaused) || errors.Is(err, errRunWaitingApproval) {
+					mu.Lock()
+					if controlErr == nil {
+						controlErr = err
+						cancel()
+					}
+					mu.Unlock()
+					return
+				}
+				result.Status = corerun.NodeFailed
+				result.Error = err.Error()
+				if errors.Is(err, context.DeadlineExceeded) {
+					result.Status = corerun.NodeTimeout
+				} else if errors.Is(err, context.Canceled) {
+					result.Status = corerun.NodeCancelled
+				}
+			}
 			if isFailure(result.Status) && result.Error != "" {
 				state.recordFirstError(result.Error)
 			}
@@ -632,6 +675,12 @@ func (e *Executor) executeFanOut(
 		}(i, item)
 	}
 	wg.Wait()
+	mu.Lock()
+	if controlErr != nil {
+		mu.Unlock()
+		return corerun.NodeResult{}, controlErr
+	}
+	mu.Unlock()
 
 	outputs := make([]any, len(results))
 	status := corerun.NodeSuccess
@@ -653,16 +702,16 @@ func (e *Executor) executeFanOut(
 		finalResult.Path = append([]string(nil), finalPath...)
 	}
 	e.recordNode(ctx, state, node, finalResult)
-	return finalResult
+	return finalResult, nil
 }
 
-func (e *Executor) executeMap(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec) corerun.NodeResult {
+func (e *Executor) executeMap(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec) (corerun.NodeResult, error) {
 	items, err := e.forEachItems(ctx, state, node)
 	if err != nil {
-		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: err.Error()}
+		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: err.Error()}, nil
 	}
 	if node.MaxItems > 0 && len(items) > node.MaxItems {
-		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: fmt.Sprintf("for_each produced %d items, max_items is %d", len(items), node.MaxItems)}
+		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: fmt.Sprintf("for_each produced %d items, max_items is %d", len(items), node.MaxItems)}, nil
 	}
 	localConcurrency := node.Concurrency
 	if localConcurrency <= 0 {
@@ -681,12 +730,12 @@ func (e *Executor) executeMap(ctx context.Context, state *ExecutionState, node c
 	state.addTimeline(corerun.TimelineEntry{Timestamp: e.now(), Type: "node.expanded", NodeID: node.ID})
 	childPlan := state.plan.Nodes[node.ID].ChildPlan
 	if childPlan == nil {
-		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: "map node is missing nested plan", Path: append([]string(nil), state.path...)}
+		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: "map node is missing nested plan", Path: append([]string(nil), state.path...)}, nil
 	}
 	if len(items) == 0 {
-		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeSuccess, Outputs: []any{}, Path: append([]string(nil), state.path...)}
+		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeSuccess, Outputs: []any{}, Path: append([]string(nil), state.path...)}, nil
 	}
-	return e.executeFanOut(
+	result, err := e.executeFanOut(
 		ctx,
 		state,
 		node,
@@ -698,7 +747,7 @@ func (e *Executor) executeMap(ctx context.Context, state *ExecutionState, node c
 		func(index int, instanceID string) []string {
 			return appendPath(state.path, node.ID, instanceID)
 		},
-		func(ctx context.Context, index int, item any, instanceID string) corerun.NodeResult {
+		func(ctx context.Context, index int, item any, instanceID string) (corerun.NodeResult, error) {
 			total := len(items)
 			itemPath := appendPath(state.path, node.ID, instanceID)
 			childState := state.spawn(*childPlan, itemPath)
@@ -708,10 +757,15 @@ func (e *Executor) executeMap(ctx context.Context, state *ExecutionState, node c
 			err := e.executeNodes(ctx, childState, *childPlan, 0)
 			result := corerun.NodeResult{RunID: state.runID, NodeID: node.ID, InstanceID: instanceID, Index: &index, Path: appendPath(state.path, node.ID)}
 			if err != nil {
+				if errors.Is(err, errRunPaused) || errors.Is(err, errRunWaitingApproval) {
+					return result, err
+				}
 				result.Status = corerun.NodeFailed
 				result.Error = err.Error()
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					result.Status = corerun.NodeTimeout
+				} else if errors.Is(ctx.Err(), context.Canceled) {
+					result.Status = corerun.NodeCancelled
 				}
 			} else {
 				result.Status = corerun.NodeSuccess
@@ -722,18 +776,22 @@ func (e *Executor) executeMap(ctx context.Context, state *ExecutionState, node c
 					result.Output = resultValue(childResult)
 				}
 			}
-			return result
+			return result, nil
 		},
 	)
+	if err != nil {
+		return corerun.NodeResult{}, err
+	}
+	return result, nil
 }
 
-func (e *Executor) executeExpanded(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec) corerun.NodeResult {
+func (e *Executor) executeExpanded(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec) (corerun.NodeResult, error) {
 	items, err := e.forEachItems(ctx, state, node)
 	if err != nil {
-		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: err.Error()}
+		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: err.Error()}, nil
 	}
 	if node.MaxItems > 0 && len(items) > node.MaxItems {
-		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: fmt.Sprintf("for_each produced %d items, max_items is %d", len(items), node.MaxItems)}
+		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeFailed, Error: fmt.Sprintf("for_each produced %d items, max_items is %d", len(items), node.MaxItems)}, nil
 	}
 	localConcurrency := node.Concurrency
 	if localConcurrency <= 0 {
@@ -751,9 +809,9 @@ func (e *Executor) executeExpanded(ctx context.Context, state *ExecutionState, n
 	_ = e.emitState(ctx, state, corerun.Event{Type: "node.expanded", NodeID: node.ID, Data: expansionData})
 	state.addTimeline(corerun.TimelineEntry{Timestamp: e.now(), Type: "node.expanded", NodeID: node.ID})
 	if len(items) == 0 {
-		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeSuccess, Outputs: []any{}}
+		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, Status: corerun.NodeSuccess, Outputs: []any{}}, nil
 	}
-	return e.executeFanOut(
+	result, err := e.executeFanOut(
 		ctx,
 		state,
 		node,
@@ -763,11 +821,15 @@ func (e *Executor) executeExpanded(ctx context.Context, state *ExecutionState, n
 		append([]string(nil), state.path...),
 		nil,
 		nil,
-		func(ctx context.Context, index int, item any, instanceID string) corerun.NodeResult {
+		func(ctx context.Context, index int, item any, instanceID string) (corerun.NodeResult, error) {
 			total := len(items)
-			return e.executeSingle(ctx, state, node, instanceID, &index, &total, item)
+			return e.executeSingle(ctx, state, node, instanceID, &index, &total, item), nil
 		},
 	)
+	if err != nil {
+		return corerun.NodeResult{}, err
+	}
+	return result, nil
 }
 
 func (e *Executor) executeSingle(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec, instanceID string, index *int, total *int, item any) corerun.NodeResult {

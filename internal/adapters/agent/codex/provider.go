@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 
@@ -20,6 +21,9 @@ func New(codexPath string) *Provider {
 }
 
 func (p *Provider) Run(ctx context.Context, req ports.AgentRequest) (ports.AgentResult, error) {
+	if strings.TrimSpace(req.Prompt) == "" {
+		return ports.AgentResult{}, fmt.Errorf("prompt is required")
+	}
 	client, err := codexsdk.New(&codexsdk.CodexOptions{
 		CodexPathOverride: firstNonEmpty(p.codexPath, os.Getenv("CODEX_PATH")),
 		APIKey:            os.Getenv("OPENAI_API_KEY"),

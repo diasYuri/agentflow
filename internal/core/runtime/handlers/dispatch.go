@@ -193,6 +193,9 @@ func dispatchAgentNode(ctx context.Context, e *Executor, state *ExecutionState, 
 	if err != nil {
 		return dispatchOutput{}, corerun.NodeFailed, err
 	}
+	if strings.TrimSpace(prompt) == "" {
+		return dispatchOutput{}, corerun.NodeFailed, fmt.Errorf("agent prompt rendered to empty after template evaluation")
+	}
 	providerName := node.Provider
 	if providerName == "" {
 		providerName = "codex"

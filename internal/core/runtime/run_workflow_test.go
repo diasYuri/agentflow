@@ -742,6 +742,90 @@ nodes:
 	}
 }
 
+func TestRunWorkflowManualPausePropagatesThroughNestedMap(t *testing.T) {
+	dir := t.TempDir()
+	workflowPath := writeWorkflow(t, dir, `
+version: "1"
+name: nested-pause
+execution:
+  output_dir: "`+filepath.ToSlash(filepath.Join(dir, "runs"))+`"
+nodes:
+  - id: batch
+    kind: map
+    for_each: "${inputs.items}"
+    concurrency: 1
+    nodes:
+      - id: work
+        kind: bash
+        command: "echo ${item}"
+`)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	shell := &scriptedShell{
+		run: func(ctx context.Context, req ports.ShellRequest, call int) (ports.ShellResult, error) {
+			if call == 1 {
+				close(started)
+				<-release
+				return ports.ShellResult{Stdout: "alpha\n", ExitCode: 0}, nil
+			}
+			return ports.ShellResult{Stderr: req.Command, ExitCode: 1}, errors.New("unexpected shell call")
+		},
+	}
+	events := eventmemory.New()
+	uc := newTestRunWorkflowUseCase(dir, shell, events)
+	pause := NewPauseController()
+
+	done := make(chan struct {
+		result RunResult
+		err    error
+	}, 1)
+	go func() {
+		result, err := uc.Run(context.Background(), RunOptions{
+			WorkflowRef: workflowPath,
+			Inputs: map[string]any{
+				"items": []any{"alpha", "beta"},
+			},
+			Pause: pause,
+		})
+		done <- struct {
+			result RunResult
+			err    error
+		}{result: result, err: err}
+	}()
+
+	<-started
+	pause.Request()
+	close(release)
+
+	out := <-done
+	if out.err != nil {
+		t.Fatal(out.err)
+	}
+	if out.result.Status != run.RunPaused {
+		t.Fatalf("expected paused run, got %s", out.result.Status)
+	}
+	if out.result.PauseReason != run.PauseReasonManual {
+		t.Fatalf("expected manual pause reason, got %s", out.result.PauseReason)
+	}
+
+	checkpoint := readCheckpoint(t, filepath.Join(out.result.RunDir, "checkpoint.json"))
+	if checkpoint.Status != run.RunPaused {
+		t.Fatalf("expected paused checkpoint, got %s", checkpoint.Status)
+	}
+	if checkpoint.Reason != run.PauseReasonManual {
+		t.Fatalf("expected manual pause checkpoint reason, got %s", checkpoint.Reason)
+	}
+	if checkpoint.Cursor != 0 {
+		t.Fatalf("expected checkpoint cursor 0 for nested map pause, got %d", checkpoint.Cursor)
+	}
+	if got := len(shell.commands()); got != 1 {
+		t.Fatalf("expected only the first nested item to start, got %d commands %#v", got, shell.commands())
+	}
+	if findEvent(events.Events, "run.paused", "") == nil {
+		t.Fatalf("expected run.paused event, got %#v", events.Events)
+	}
+}
+
 func TestRunWorkflowWithoutPauseWhenFailStillFails(t *testing.T) {
 	dir := t.TempDir()
 	workflowPath := writeWorkflow(t, dir, `

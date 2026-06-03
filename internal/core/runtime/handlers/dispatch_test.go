@@ -14,11 +14,15 @@ import (
 )
 
 type mockAgentProvider struct {
+	called bool
+	req    coreports.AgentRequest
 	result coreports.AgentResult
 	err    error
 }
 
-func (m *mockAgentProvider) Run(_ context.Context, _ coreports.AgentRequest) (coreports.AgentResult, error) {
+func (m *mockAgentProvider) Run(_ context.Context, req coreports.AgentRequest) (coreports.AgentResult, error) {
+	m.called = true
+	m.req = req
 	return m.result, m.err
 }
 
@@ -105,6 +109,39 @@ func TestDispatchAgentNodeUsesOnlyTextJSONAndUsage(t *testing.T) {
 	m, ok := out.Output.(map[string]any)
 	if !ok || m["status"] != "ok" {
 		t.Fatalf("expected JSON output, got %v", out.Output)
+	}
+}
+
+func TestDispatchAgentNodeRejectsEmptyRenderedPrompt(t *testing.T) {
+	provider := &mockAgentProvider{}
+	registry := coreports.NewStaticAgentProviderRegistry(map[string]coreports.AgentProvider{
+		"codex": provider,
+	})
+
+	e := &Executor{svc: Services{Agents: registry}}
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{
+		Workflow: coreworkflow.WorkflowSpec{Version: "1", Name: "test"},
+	}, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = t.TempDir()
+
+	node := coreworkflow.NodeSpec{
+		ID:     "n1",
+		Kind:   coreworkflow.NodeKindAgent,
+		Prompt: `${""}`,
+	}
+
+	_, status, err := dispatchAgentNode(context.Background(), e, state, node, coreworkflow.EvalContext{}, "", nil, nil, nil, 1)
+	if err == nil {
+		t.Fatal("expected error for empty rendered prompt")
+	}
+	if status != corerun.NodeFailed {
+		t.Fatalf("expected failed status, got %s", status)
+	}
+	if !strings.Contains(err.Error(), "rendered to empty") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if provider.called {
+		t.Fatal("provider should not be called for empty rendered prompt")
 	}
 }
 

@@ -1,65 +1,51 @@
 # Repository Guidelines
 
-## Project Structure & Module Organization
+## Layout
 
-- `cmd/agentflow/` contains the CLI entrypoint.
-- `internal/` holds the application code, split by responsibility: `cli/`, `app/`, `domain/`, `adapters/`, `ports/`, and `runtime/`.
-- `samples/workflows/` stores YAML workflow examples.
-- `samples/inputs/` stores matching JSON and Markdown inputs used by the samples.
-- Runtime artifacts are written under `.agentflow/runs/` by default.
+- `cmd/agentflow/` (CLI) and `cmd/agentflowd/` (background daemon) are the two binaries. `agentflow run` uses the daemon by default; `-it` runs in the foreground.
+- `internal/cli/` parses flags and dispatches commands (cobra).
+- `internal/app/` coordinates use cases; depends only on `internal/core` and `internal/ports`.
+- `internal/core/{workflow,runtime,run,ports}/` is the DSL model, planner, executor, and ports — must stay independent of `cli`, `daemon`, `adapters`, and any filesystem or process execution.
+- `internal/adapters/{yaml,agent,shell,worktree,events,extension,runrepo}/` wire the core to YAML, providers, Git, SQLite, Bun RPC, etc.
+- `internal/daemon/` persists runs (SQLite at `~/.agentflow/agentflowd.sqlite`) and exposes the Unix socket RPC.
+- `internal/tui/`, `internal/web/`, `internal/slack/`, `internal/agentchannel/`, `internal/workflowctl/`, `internal/runtime/` (schedule dispatch), and `internal/version/` are leaf surfaces.
+- `samples/workflows/` + `samples/inputs/` are the canonical fixtures for samples and tests.
+- `test/e2e/` is the E2E suite; the harness builds both binaries once per package and uses `/tmp` for `HOME` on macOS (see Gotchas).
+- `web/` is a Vite + React frontend (bun-managed, biome for lint/format).
+- `Formula/agentflow.rb` is the Homebrew tap entry.
+- Local-only paths (not committed content, but generated during use): `.agentflow/runs/`, `.agentflow/{plans,specs,workflows}/`, `.pi-lens/`, `.playwright-mcp/`, `.tmp/`.
 
-## Build, Test, and Development Commands
+## Build, Test, Lint
 
-- `go run ./cmd/agentflow validate <workflow.yaml>` validates a workflow file.
-- `go run ./cmd/agentflow graph <workflow.yaml>` prints a Mermaid graph for the workflow.
-- `go run ./cmd/agentflow dry-run <workflow.yaml> --input-json <file>` resolves inputs and shows the execution plan without running it.
-- `go run ./cmd/agentflow run <workflow.yaml> --input-json <file>` executes a workflow locally.
-- `go test ./...` runs the full test suite. This is the verified baseline for this repository.
-- `go build ./cmd/agentflow` builds the CLI binary.
+- `go test ./...` is the developer baseline. CI runs `go test -race -shuffle=on ./internal/... ./cmd/agentflow/... ./cmd/agentflowd/...`.
+- `go vet ./internal/... ./cmd/agentflow/... ./cmd/agentflowd/...` is required.
+- `go build ./cmd/agentflow` and `go build ./cmd/agentflowd` build both binaries.
+- `go mod tidy && git diff --exit-code go.mod go.sum` is enforced in CI — keep the module file clean.
+- E2E: `go test -tags=e2e -v -count=1 -timeout=10m ./test/e2e/...` (fast subset: CLI + graph + dry-run + harness + runtime). Add `integration` for the slower daemon cases: `go test -tags="e2e integration" ...`.
+- E2E tests call `h.Build()` on the `test/e2e.Harness` before any `Run`/`RunDaemon`. They build into a shared package-level temp dir, so don't expect per-test binaries.
+- Make target: `make test` is a thin wrapper around `go test ./...`.
 
-## Coding Style & Naming Conventions
+## Gotchas
 
-- Use standard Go formatting with `gofmt` on every changed `.go` file.
-- Keep packages small and focused; prefer clear names that match the directory purpose.
-- Use `camelCase` for locals and `PascalCase` for exported identifiers.
-- Test files should be named `*_test.go` and use `Test...` function names.
+- `github.com/diasYuri/go-codex-sdk` is required but not replaced in `go.mod`. CI checks it out as a sibling repo and runs `go mod edit -replace github.com/diasYuri/go-codex-sdk=${{ github.workspace }}/../go-codex-sdk` before any Go step. Release pins the SDK to a specific commit. Local builds usually need the same replace directive if you touch provider code.
+- `test/e2e/harness.go` overrides `HOME` and `AGENTFLOW_HOME` for every test. On macOS, the harness uses `/tmp` because Darwin's `t.TempDir()` path exceeds the 104-byte Unix-socket limit. Don't refactor that branch without testing on Linux too.
+- `codex`, `claude`, or `pi` must be on `PATH` to run `kind: agent` workflows. `kind: extension` needs `bun` and `agentflow-extension-rpc` (`npm install -g @agentflow/extensions`).
+- Runtime state lives at `~/.agentflow/`: `agentflowd.sock`, `agentflowd.pid`, `agentflowd.log`, `agentflowd.sqlite`, `runs/`, `projects.json`, `schedules.json`. In-repo runs default to `.agentflow/runs/`.
+- `agentflow doctor` validates the local environment (provider binaries, bun, paths).
+- `scripts/release.sh <version> <os> <arch> [outdir]` is the release packager — sets `main.buildVersion/Commit/Date` via `-ldflags`. Do not edit the `init()` block in `cmd/agentflow/main.go` that maps these into `internal/version`.
 
-## Code Quality & Design Principles
+## Coding Conventions
 
-- Apply SOLID principles pragmatically: keep each type or package focused on one responsibility, depend on narrow interfaces at package boundaries, and avoid forcing callers to know unnecessary implementation details.
-- Keep code DRY, but do not introduce abstractions before duplication has a clear pattern. Prefer small helper functions or well-named types when repeated logic starts to hide intent.
-- Avoid `.go` files longer than 300 lines. When a file grows beyond that, split it by responsibility, workflow stage, or cohesive type group.
-- Keep functions short and readable. If a function needs many branches, hidden state, or long setup blocks, extract focused helpers or move behavior behind an interface.
-- Use design patterns only when they simplify real complexity. For example, prefer Strategy for interchangeable behaviors, Factory for construction with multiple variants, Adapter for external integrations, and Builder/Options for complex configuration.
-- Preserve the existing architecture boundaries: domain code should stay independent from CLI, filesystem, process execution, and other adapter concerns.
-- Favor explicit error handling with contextual messages. Use wrapping with `%w` when callers may need to inspect the original error.
-- Avoid global mutable state. Prefer dependency injection through constructors or small interfaces, especially for filesystem, clock, command execution, and runtime dependencies.
-- Keep concurrency simple and bounded. Use `context.Context` for cancellation, close channels from the sender side, and avoid goroutine leaks with clear ownership.
+- Go 1.26.1, `gofmt` on every change. `go vet` and `go test -race` must pass.
+- Keep `.go` files under ~300 lines; split by responsibility when they grow.
+- No comments unless explicitly asked (project default).
+- Preserve the `core` ↔ `adapters` boundary: do not import `cli`, `daemon`, filesystem, or `os/exec` from `internal/core/...`. Use ports + adapters.
+- Prefer table-driven tests in `internal/core/...` and `internal/app/...`. Put realistic YAML/JSON in `samples/`.
+- For provider-swappable behavior, follow the `ports.AgentProvider` pattern (see `internal/adapters/agent/fake/` for an in-memory test provider — preferred for agent-node regression tests).
 
-## Go Performance Guidelines
+## Workflow
 
-- Start with clear code, then optimize using evidence from benchmarks, profiles, or hot-path analysis.
-- Avoid unnecessary allocations in tight loops; reuse buffers carefully when ownership is clear and prefer preallocated slices when final size is known.
-- Do not convert between `string` and `[]byte` repeatedly in hot paths unless required by an API.
-- Use streaming APIs for large files or command output instead of loading entire payloads into memory.
-- Prefer maps, slices, and simple structs before heavier abstractions when modeling hot-path data.
-- Keep logging and formatted string construction out of tight loops unless guarded by level checks or proven acceptable.
-- Add benchmarks for performance-sensitive parser, planner, runtime, or adapter behavior before making non-trivial optimizations.
-
-## Testing Guidelines
-
-- Favor table-driven unit tests in `internal/domain/...` and `internal/app/...`.
-- Keep workflow fixtures in `samples/` when a test needs realistic YAML or JSON input.
-- Add regression tests for CLI behavior in `internal/cli/root_test.go` style when flags or output change.
-
-## Commit & Pull Request Guidelines
-
-- No repository-specific commit pattern was visible in this checkout, so use short imperative subjects, such as `add workflow validation test`.
-- Keep pull requests focused on one change set.
-- Include a summary of behavior changes, test results, and any sample workflow updates.
-- Attach screenshots or terminal output only when the change affects CLI output or generated artifacts.
-
-## Security & Configuration Tips
-
-- Review sample workflows before running them; `run` can execute local shell commands.
-- Be cautious with `--codex-path` and `--working-dir`, especially when pointing outside the repository.
+- Default branch is `main`; CI runs on push and PR to `main`.
+- Short imperative commit subjects (e.g. `add workflow validation test`). No release/commit convention is enforced.
+- PRs: one change set, summary of behavior changes, test results, and any `samples/` updates. Attach terminal output only when CLI output or generated artifacts change.
+- Do not commit unless explicitly asked.
