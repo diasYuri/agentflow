@@ -175,6 +175,7 @@ type NodeSpec struct {
 	FailFast        *bool       `json:"fail_fast,omitempty" yaml:"fail_fast"`
 
 	Permission   *PermissionSpec `json:"permission,omitempty" yaml:"permission"`
+	Resilience   *ResilienceSpec `json:"resilience,omitempty" yaml:"resilience"`
 	Provider     string          `json:"provider,omitempty" yaml:"provider"`
 	Model        string          `json:"model,omitempty" yaml:"model"`
 	Prompt       string          `json:"prompt,omitempty" yaml:"prompt"`
@@ -220,6 +221,41 @@ type PermissionSpec struct {
 	Write *bool `json:"write,omitempty" yaml:"write"`
 }
 
+// ResiliencePolicy controls how the runtime reacts to provider
+// subprocess death and unusually long agent calls. Defaults are
+// applied at validation time; the runtime never invents a policy.
+type ResiliencePolicy string
+
+const (
+	ResilienceRestart ResiliencePolicy = "restart"
+	ResilienceFail    ResiliencePolicy = "fail"
+	ResiliencePause   ResiliencePolicy = "pause"
+	ResilienceWarn    ResiliencePolicy = "warn"
+)
+
+// ResilienceSpec tunes the runtime's PID-watching supervisor. All
+// fields are optional; absent values fall back to system defaults
+// (see effectiveResilience).
+type ResilienceSpec struct {
+	// MaxProcessRestarts bounds how many times the supervisor will
+	// restart a process after silent death. 0 = use default.
+	MaxProcessRestarts int `json:"max_process_restarts,omitempty" yaml:"max_process_restarts"`
+	// WatchdogIntervalSeconds is the cadence at which the watchdog
+	// polls the provider handle's Alive(). 0 = use default.
+	WatchdogIntervalSeconds int `json:"watchdog_interval_seconds,omitempty" yaml:"watchdog_interval_seconds"`
+	// SoftTimeoutSeconds is the wall-clock threshold after which
+	// node.long_running warnings begin to be emitted. 0 = use
+	// default. Never causes a kill.
+	SoftTimeoutSeconds int `json:"soft_timeout_seconds,omitempty" yaml:"soft_timeout_seconds"`
+	// OnProcessDead is the policy applied when the watchdog detects
+	// silent subprocess death. Empty = use default.
+	OnProcessDead ResiliencePolicy `json:"on_process_dead,omitempty" yaml:"on_process_dead"`
+	// OnLongRunning is the policy applied when a node exceeds
+	// SoftTimeoutSeconds. Empty = use default. "warn" emits events
+	// only; "pause" requests a run pause.
+	OnLongRunning ResiliencePolicy `json:"on_long_running,omitempty" yaml:"on_long_running"`
+}
+
 type CaptureSpec struct {
 	Stdout   bool `json:"stdout,omitempty" yaml:"stdout"`
 	Stderr   bool `json:"stderr,omitempty" yaml:"stderr"`
@@ -237,6 +273,45 @@ func (s WorkflowSpec) NodeByID(id string) (NodeSpec, bool) {
 
 // ApplyWorktreeDefaults preenche os valores padrão de worktree quando enabled é true
 // mas campos opcionais estão vazios.
+// ResilienceDefaults returns the system defaults for fields that are
+// unset. The runtime uses these when a node has no resilience block.
+func ResilienceDefaults() ResilienceSpec {
+	return ResilienceSpec{
+		MaxProcessRestarts:      3,
+		WatchdogIntervalSeconds: 5,
+		SoftTimeoutSeconds:      3600,
+		OnProcessDead:           ResilienceRestart,
+		OnLongRunning:           ResilienceWarn,
+	}
+}
+
+// EffectiveResilience merges the node's resilience block on top of
+// the system defaults. Callers can compare against zero values to
+// detect "user said nothing" if they need to.
+func EffectiveResilience(node NodeSpec) ResilienceSpec {
+	def := ResilienceDefaults()
+	if node.Resilience == nil {
+		return def
+	}
+	r := *node.Resilience
+	if r.MaxProcessRestarts <= 0 {
+		r.MaxProcessRestarts = def.MaxProcessRestarts
+	}
+	if r.WatchdogIntervalSeconds <= 0 {
+		r.WatchdogIntervalSeconds = def.WatchdogIntervalSeconds
+	}
+	if r.SoftTimeoutSeconds <= 0 {
+		r.SoftTimeoutSeconds = def.SoftTimeoutSeconds
+	}
+	if r.OnProcessDead == "" {
+		r.OnProcessDead = def.OnProcessDead
+	}
+	if r.OnLongRunning == "" {
+		r.OnLongRunning = def.OnLongRunning
+	}
+	return r
+}
+
 func ApplyWorktreeDefaults(spec *WorkflowSpec) {
 	if !spec.Worktree.Enabled {
 		return

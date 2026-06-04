@@ -25,6 +25,12 @@ type Services struct {
 	Extensions coreports.ExtensionRunner
 	Worktrees  coreports.WorktreeProviderRegistry
 	Now        func() time.Time
+	// OnProviderDeath is invoked when an agent subprocess dies
+	// during a run. The daemon wires this to its circuit breaker.
+	OnProviderDeath func(provider string)
+	// OnProviderSuccess is invoked when an agent call returns
+	// without error. The daemon wires this to its circuit breaker.
+	OnProviderSuccess func(provider string)
 }
 
 type Options struct {
@@ -38,6 +44,16 @@ type Options struct {
 	DryRun         bool
 	Pause          PauseSignaller
 	Tag            string
+	// OnProviderDeath is invoked when the runtime detects that a
+	// provider subprocess has died (via the watchdog or a Hung
+	// call return). User-cancelled runs do NOT trigger this. The
+	// daemon wires this to its circuit breaker.
+	OnProviderDeath func(provider string)
+	// OnProviderSuccess is invoked when an agent call returns
+	// without error, signaling that the provider is healthy at
+	// least at the moment the call completed. The daemon wires
+	// this to its circuit breaker to record liveness.
+	OnProviderSuccess func(provider string)
 }
 
 // PauseSignaller is the subset of *runtime.PauseController used by the handlers.

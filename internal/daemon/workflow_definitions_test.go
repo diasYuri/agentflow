@@ -39,7 +39,7 @@ func TestWorkflowDefinitionCRUDPersistsInSQLiteAndFilesystem(t *testing.T) {
 		_ = store.Close()
 	})
 	manager := NewManagerWithStore(cfg, suture.NewSimple("workflow-definitions"), nil, store)
-	server := NewServer(cfg, manager, time.Now(), func() {}, nil)
+	server := NewServer(cfg, manager, time.Now(), func() {}, nil, nil)
 	ts := httptest.NewServer(server.routes())
 	t.Cleanup(ts.Close)
 
@@ -158,7 +158,7 @@ func TestWorkflowDefinitionValidationRejectsInvalidPayload(t *testing.T) {
 		_ = store.Close()
 	})
 	manager := NewManagerWithStore(cfg, suture.NewSimple("workflow-definitions"), nil, store)
-	server := NewServer(cfg, manager, time.Now(), func() {}, nil)
+	server := NewServer(cfg, manager, time.Now(), func() {}, nil, nil)
 	ts := httptest.NewServer(server.routes())
 	t.Cleanup(ts.Close)
 

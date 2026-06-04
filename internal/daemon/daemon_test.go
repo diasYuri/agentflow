@@ -55,7 +55,7 @@ func TestServerStatusOverUnixSocket(t *testing.T) {
 	manager := NewManager(cfg, runSupervisor, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	server := NewServer(cfg, manager, time.Now(), cancel, nil)
+	server := NewServer(cfg, manager, time.Now(), cancel, nil, nil)
 	done := make(chan error, 1)
 	go func() {
 		done <- server.Serve(ctx)
@@ -1115,7 +1115,7 @@ func TestServerStopCancelsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	runSupervisor := suture.NewSimple("test-workflows")
 	manager := NewManager(cfg, runSupervisor, nil)
-	server := NewServer(cfg, manager, time.Now(), cancel, nil)
+	server := NewServer(cfg, manager, time.Now(), cancel, nil, nil)
 	done := make(chan error, 1)
 	go func() {
 		done <- server.Serve(ctx)
@@ -1485,7 +1485,7 @@ func TestServerWorkflowEventsEndpoint(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	server := NewServer(cfg, manager, time.Now(), cancel, nil)
+	server := NewServer(cfg, manager, time.Now(), cancel, nil, nil)
 	done := make(chan error, 1)
 	go func() {
 		done <- server.Serve(ctx)
@@ -1682,7 +1682,7 @@ func TestServerWorkflowArtifactsEndpoint(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	server := NewServer(cfg, manager, time.Now(), cancel, nil)
+	server := NewServer(cfg, manager, time.Now(), cancel, nil, nil)
 	done := make(chan error, 1)
 	go func() {
 		done <- server.Serve(ctx)
@@ -2000,7 +2000,7 @@ nodes:
 		<-done
 	})
 	manager := NewManager(cfg, runSupervisor, nil)
-	server := NewServer(cfg, manager, time.Now(), cancel, nil)
+	server := NewServer(cfg, manager, time.Now(), cancel, nil, nil)
 	serverDone := make(chan error, 1)
 	go func() {
 		serverDone <- server.Serve(ctx)
@@ -2517,7 +2517,7 @@ func TestServerArtifactPathRouteSupportsArtifactNamedPath(t *testing.T) {
 	}
 	manager.mu.Unlock()
 
-	server := NewServer(cfg, manager, time.Now(), func() {}, nil)
+	server := NewServer(cfg, manager, time.Now(), func() {}, nil, nil)
 
 	showReq := httptest.NewRequest(http.MethodGet, "/v1/workflows/"+runID+"/artifacts/path", nil)
 	showRR := httptest.NewRecorder()
@@ -2934,7 +2934,7 @@ func TestServerSummaryTimelineInspectEndpoints(t *testing.T) {
 	}
 	manager.mu.Unlock()
 
-	server := NewServer(cfg, manager, time.Now(), func() {}, nil)
+	server := NewServer(cfg, manager, time.Now(), func() {}, nil, nil)
 
 	summaryReq := httptest.NewRequest(http.MethodGet, "/v1/workflows/"+runID+"/summary", nil)
 	summaryRR := httptest.NewRecorder()

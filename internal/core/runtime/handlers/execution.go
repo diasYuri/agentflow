@@ -63,6 +63,8 @@ func (e *Executor) execute(ctx context.Context, req ExecutionRequest) (Result, e
 	state.workflowPath = req.WorkflowSourcePath
 	state.pause = req.Pause
 	state.tag = req.Tag
+	state.onProviderDeath = e.svc.OnProviderDeath
+	state.onProviderSuccess = e.svc.OnProviderSuccess
 
 	destinationDir := req.WorkingDir
 	if destinationDir == "" {
@@ -320,6 +322,8 @@ func (e *Executor) resume(ctx context.Context, req ExecutionRequest) (Result, er
 	state.workflowPath = checkpoint.WorkflowPath
 	state.pause = req.Pause
 	state.tag = tag
+	state.onProviderDeath = e.svc.OnProviderDeath
+	state.onProviderSuccess = e.svc.OnProviderSuccess
 	state.restoreMetrics(checkpoint.Metrics)
 	if checkpoint.Workflow.Worktree.Enabled {
 		if err := e.restoreWorktree(ctx, state, checkpoint); err != nil {
@@ -466,6 +470,11 @@ func (e *Executor) executeNodes(ctx context.Context, state *ExecutionState, plan
 			return err
 		}
 		e.recordNode(ctx, state, node, result)
+		// Provider-unhealthy pause: surfaced by the supervisor
+		// when a node's on_process_dead = "pause" fires.
+		if state.pauseOnUnhealthyNode != "" {
+			return e.pauseOnUnhealthy(ctx, state, pc, state.pauseOnUnhealthyNode)
+		}
 		if isFailure(result.Status) && !node.ContinueOnError {
 			if plan.Workflow.Execution.PauseWhenFail {
 				return e.pauseOnFailure(ctx, state, pc, nodeID)
@@ -510,6 +519,23 @@ func (e *Executor) pauseOnFailure(ctx context.Context, state *ExecutionState, cu
 	}
 	_ = e.emitState(ctx, root, event)
 	if err := e.saveCheckpoint(ctx, root, true, cursor, nodeID, corerun.PauseReasonPauseWhenFail); err != nil {
+		return err
+	}
+	return errRunPaused
+}
+
+func (e *Executor) pauseOnUnhealthy(ctx context.Context, state *ExecutionState, cursor int, nodeID string) error {
+	root := state.root()
+	root.pauseReason = corerun.PauseReasonUnhealthyProvider
+	event := corerun.Event{Type: "run.pausing", NodeID: nodeID, Data: map[string]any{
+		"reason": corerun.PauseReasonUnhealthyProvider,
+		"node":   nodeID,
+	}}
+	if len(state.path) > 0 {
+		event.Path = append([]string(nil), state.path...)
+	}
+	_ = e.emitState(ctx, root, event)
+	if err := e.saveCheckpoint(ctx, root, true, cursor, nodeID, corerun.PauseReasonUnhealthyProvider); err != nil {
 		return err
 	}
 	return errRunPaused
@@ -868,11 +894,17 @@ func (e *Executor) executeSingle(ctx context.Context, state *ExecutionState, nod
 }
 
 func (e *Executor) executeAttempt(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec, instanceID string, index *int, total *int, item any, attempt int) corerun.NodeResult {
-	timeout := effectiveTimeout(state.plan.Workflow, node)
-	if timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-		defer cancel()
+	// Hard-kill timeout for non-agent nodes (bash, extension,
+	// transform). Agent nodes use the soft-timeout surfaced by
+	// the supervisor's PID-watching watchdog; the no-kill policy
+	// applies only to agent providers.
+	if node.Kind != coreworkflow.NodeKindAgent {
+		timeout := effectiveTimeout(state.plan.Workflow, node)
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+			defer cancel()
+		}
 	}
 	if err := state.global.Acquire(ctx, 1); err != nil {
 		return corerun.NodeResult{RunID: state.runID, NodeID: node.ID, InstanceID: instanceID, Index: index, Status: corerun.NodeCancelled, Error: err.Error()}

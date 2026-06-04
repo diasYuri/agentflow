@@ -29,23 +29,24 @@ import (
 )
 
 type options struct {
-	inputs           []string
-	inputJSON        string
-	vars             []string
-	maxConcurrency   int
-	workingDir       string
-	project          string
-	codexPath        string
-	claudePath       string
-	piPath           string
-	fakeProviderPath string
-	logFormat        string
-	eventsJSONL      string
-	graphFormat      string
-	dryRun           bool
-	interactive      bool
-	noColor          bool
-	tag              string
+	inputs                []string
+	inputJSON             string
+	vars                  []string
+	maxConcurrency        int
+	workingDir            string
+	project               string
+	codexPath             string
+	claudePath            string
+	piPath                string
+	fakeProviderPath      string
+	logFormat             string
+	eventsJSONL           string
+	graphFormat           string
+	dryRun                bool
+	interactive           bool
+	noColor               bool
+	tag                   string
+	allowUnhealthyProvider bool
 }
 
 type workflowRunClient interface {
@@ -913,6 +914,7 @@ func addCommonFlags(cmd *cobra.Command, opts *options) {
 	cmd.Flags().StringVar(&opts.logFormat, "log-format", "text", "text or json")
 	cmd.Flags().StringVar(&opts.eventsJSONL, "events-jsonl", "", "events JSONL path")
 	cmd.Flags().BoolVar(&opts.noColor, "no-color", false, "disable color output")
+	cmd.Flags().BoolVar(&opts.allowUnhealthyProvider, "allow-unhealthy-provider", false, "start a run even when a provider circuit is open (bypasses the auto-pause)")
 }
 
 func buildUseCase(opts *options) (*runworkflow.RunWorkflowUseCase, error) {
@@ -1042,19 +1044,20 @@ func runWorkflowViaDaemon(cmd *cobra.Command, workflowRef string, opts *options)
 		return err
 	}
 	resp, err := newWorkflowRunClient("").RunWorkflow(cmd.Context(), daemon.RunWorkflowRequest{
-		WorkflowRef:      ref,
-		Inputs:           parsedInputs,
-		Vars:             vars,
-		MaxConcurrency:   opts.maxConcurrency,
-		WorkingDir:       workingDir,
-		CodexPath:        codexPath,
-		ClaudePath:       claudePath,
-		PiPath:           piPath,
-		FakeProviderPath: fakeProviderPath,
-		LogFormat:        opts.logFormat,
-		EventsJSONL:      eventsJSONL,
-		DryRun:           opts.dryRun,
-		Tag:              opts.tag,
+		WorkflowRef:            ref,
+		Inputs:                 parsedInputs,
+		Vars:                   vars,
+		MaxConcurrency:         opts.maxConcurrency,
+		WorkingDir:             workingDir,
+		CodexPath:              codexPath,
+		ClaudePath:             claudePath,
+		PiPath:                 piPath,
+		FakeProviderPath:       fakeProviderPath,
+		LogFormat:              opts.logFormat,
+		EventsJSONL:            eventsJSONL,
+		DryRun:                 opts.dryRun,
+		Tag:                    opts.tag,
+		AllowUnhealthyProvider: opts.allowUnhealthyProvider,
 	})
 	if err != nil {
 		return err

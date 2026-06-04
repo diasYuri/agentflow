@@ -49,6 +49,9 @@ type ExecutionState struct {
 	pauseReason           corerun.PauseReason
 	approvalNodeID        string
 	approvalMessage       string
+	pauseOnUnhealthyNode  string
+	onProviderDeath       func(provider string)
+	onProviderSuccess     func(provider string)
 }
 
 type executionMetrics struct {
@@ -81,6 +84,29 @@ func (s *ExecutionState) incrementAgentCalls(nodeID string) {
 		s.metrics.nodeMetrics[nodeID] = corerun.NodeMetrics{NodeID: nodeID, AgentCalls: 1}
 	}
 	s.metrics.mu.Unlock()
+}
+
+// requestPauseOnUnhealthy marks the run for a pause with reason
+// "provider_unhealthy" originating from the given node. The
+// executor checks this flag at the end of the node to translate it
+// into a run pause.
+func (s *ExecutionState) requestPauseOnUnhealthy(nodeID string) {
+	root := s.root()
+	root.pauseOnUnhealthyNode = nodeID
+}
+
+// providerDeathCallback returns the on-provider-death callback
+// registered on this run (always from the root). Returns nil if
+// none is wired.
+func (s *ExecutionState) providerDeathCallback() func(string) {
+	return s.root().onProviderDeath
+}
+
+// providerSuccessCallback returns the on-provider-success callback
+// registered on this run (always from the root). Returns nil if
+// none is wired.
+func (s *ExecutionState) providerSuccessCallback() func(string) {
+	return s.root().onProviderSuccess
 }
 
 func (s *ExecutionState) incrementBashCalls(nodeID string) {
@@ -353,8 +379,11 @@ func (s *ExecutionState) spawn(plan coreworkflow.ExecutionPlan, path []string) *
 		worktree:              s.worktree,
 		tag:                   s.tag,
 		pauseReason:           s.pauseReason,
+		pauseOnUnhealthyNode:  s.pauseOnUnhealthyNode,
 		approvalNodeID:        s.approvalNodeID,
 		approvalMessage:       s.approvalMessage,
+		onProviderDeath:       s.onProviderDeath,
+		onProviderSuccess:     s.onProviderSuccess,
 	}
 }
 

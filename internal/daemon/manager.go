@@ -37,6 +37,7 @@ type Manager struct {
 	store         RunStore
 	workflowRepo  ports.WorkflowRepository
 	workflowDefs  *WorkflowDefinitionService
+	breaker       *CircuitBreaker
 
 	mu           sync.Mutex
 	records      map[string]*runRecord
@@ -86,6 +87,60 @@ func (m *Manager) Serve(ctx context.Context) error {
 	m.cancelAll()
 	return suture.ErrDoNotRestart
 }
+
+// SetCircuitBreaker wires the per-provider circuit breaker. Safe
+// to call before Serve; nil disables the breaker.
+func (m *Manager) SetCircuitBreaker(b *CircuitBreaker) {
+	m.breaker = b
+}
+
+// CircuitBreaker returns the currently wired breaker (or nil).
+func (m *Manager) CircuitBreaker() *CircuitBreaker {
+	return m.breaker
+}
+
+// providersUsedByWorkflow inspects the workflow spec referenced by
+// the request and returns the set of agent provider names that
+// the workflow actually uses. An empty slice is returned when
+// the workflow cannot be loaded (caller will still allow the run
+// to enqueue; the per-node circuit will pause the run later).
+func (m *Manager) providersUsedByWorkflow(ctx context.Context, ref string) []string {
+	if m.workflowRepo == nil || ref == "" {
+		return nil
+	}
+	spec, _, err := m.workflowRepo.Load(ctx, ref)
+	if err != nil || spec == nil {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	for _, node := range spec.Nodes {
+		if node.Provider == "" {
+			continue
+		}
+		seen[node.Provider] = struct{}{}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	return out
+}
+
+// unhealthyProviders returns the subset of names whose circuit is
+// currently open. nil-safe; returns nil if no breaker is wired or
+// no providers are reported as open.
+func (m *Manager) unhealthyProviders(names []string) []string {
+	if m.breaker == nil || len(names) == 0 {
+		return nil
+	}
+	var out []string
+	for _, n := range names {
+		if m.breaker.IsOpen(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
 func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 	if req.WorkflowRef == "" {
 		return WorkflowRun{}, fmt.Errorf("workflow ref is required")
@@ -109,6 +164,26 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 		Priority:  req.Priority,
 		QueuedAt:  now,
 		Request:   &storedReq,
+	}
+	// Circuit-breaker gate: if any provider used by the
+	// workflow has an open circuit and the caller did not opt
+	// out via AllowUnhealthyProvider, auto-pause the run with
+	// reason "unhealthy_provider" before enqueueing.
+	providers := m.providersUsedByWorkflow(context.Background(), req.WorkflowRef)
+	unhealthy := m.unhealthyProviders(providers)
+	if !req.AllowUnhealthyProvider && len(unhealthy) > 0 {
+		run.Status = corerun.RunPaused
+		run.PausedAt = now
+		run.PauseReason = string(corerun.PauseReasonUnhealthyProvider)
+		run.Error = "provider_unhealthy: circuit open for " + strings.Join(unhealthy, ",")
+		run.TerminalError = run.Error
+		run.FailureReason = run.Error
+		run.QueuedAt = time.Time{}
+		run.ResumeQueued = false
+		m.records[runID] = &runRecord{run: run}
+		m.persistLocked(run)
+		m.mu.Unlock()
+		return run, nil
 	}
 	m.records[runID] = &runRecord{run: run}
 	m.enqueueLocked(runID)
@@ -684,6 +759,29 @@ func (m *Manager) startResumedService(runID string, req *RunWorkflowRequest) (Wo
 	if err != nil {
 		return WorkflowRun{}, err
 	}
+	// Circuit-breaker gate for resumed runs: providers may have
+	// tripped between pause and resume.
+	providers := m.providersUsedByWorkflow(context.Background(), req.WorkflowRef)
+	unhealthy := m.unhealthyProviders(providers)
+	if !req.AllowUnhealthyProvider && len(unhealthy) > 0 {
+		m.mu.Lock()
+		record, ok := m.records[runID]
+		if !ok {
+			m.mu.Unlock()
+			return WorkflowRun{}, os.ErrNotExist
+		}
+		record.run.Status = corerun.RunPaused
+		record.run.PausedAt = time.Now()
+		record.run.PauseReason = string(corerun.PauseReasonUnhealthyProvider)
+		record.run.Error = "provider_unhealthy: circuit open for " + strings.Join(unhealthy, ",")
+		record.run.TerminalError = record.run.Error
+		record.run.FailureReason = record.run.Error
+		record.run.ResumeQueued = false
+		updated := record.run
+		m.persistLocked(updated)
+		m.mu.Unlock()
+		return updated, nil
+	}
 	service := NewWorkflowRunService(m, uc, *req, runID, true)
 	m.mu.Lock()
 	record, ok := m.records[runID]
@@ -1137,6 +1235,10 @@ func (s *WorkflowRunService) Serve(ctx context.Context) error {
 		opts = resumeOptions(s.req, s.runID)
 	}
 	opts.Pause = s.pause
+	if s.manager.breaker != nil {
+		opts.OnProviderDeath = s.manager.breaker.RecordDeath
+		opts.OnProviderSuccess = s.manager.breaker.RecordSuccess
+	}
 	result, err := s.uc.Run(runCtx, opts)
 	s.manager.finish(s.runID, result, err)
 	return suture.ErrDoNotRestart

@@ -36,9 +36,10 @@ const (
 type PauseReason string
 
 const (
-	PauseReasonManual        PauseReason = "manual"
-	PauseReasonPauseWhenFail PauseReason = "pause_when_fail"
-	PauseReasonWorktreeMerge PauseReason = "worktree_merge"
+	PauseReasonManual           PauseReason = "manual"
+	PauseReasonPauseWhenFail    PauseReason = "pause_when_fail"
+	PauseReasonWorktreeMerge    PauseReason = "worktree_merge"
+	PauseReasonUnhealthyProvider PauseReason = "unhealthy_provider"
 )
 
 type Event struct {

@@ -39,114 +39,8 @@ func New(piPath string) *Provider {
 }
 
 func (p *Provider) Run(ctx context.Context, req ports.AgentRequest) (ports.AgentResult, error) {
-	args := buildArgs(req)
-	cmd := exec.CommandContext(ctx, resolvePiPath(p.piPath), args...)
-	cmd.Env = envMapToList(mergePiEnv(req.Env))
-	if req.WorkingDir != "" {
-		cmd.Dir = req.WorkingDir
-	}
-
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return ports.AgentResult{}, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return ports.AgentResult{}, err
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
-	if err := cmd.Start(); err != nil {
-		return ports.AgentResult{}, fmt.Errorf("start pi: %w", err)
-	}
-	waited := false
-	defer func() {
-		if !waited && cmd.Process != nil {
-			_ = cmd.Process.Kill()
-			_, _ = waitForProcess(ctx, cmd)
-		}
-	}()
-
-	session := &rpcSession{
-		stdin:            stdin,
-		reader:           bufio.NewReader(stdout),
-		captureRawEvents: p.captureRawEvents,
-	}
-
-	prompt := req.Prompt
-	if req.OutputSchema != nil {
-		prompt = appendJSONOnlyInstruction(prompt)
-	}
-	text, assistantTextResp, err := session.runTurn(ctx, "agentflow-prompt", prompt)
-	if err != nil {
-		return ports.AgentResult{}, finishWithError(ctx, cmd, &waited, stderr.String(), "run pi prompt", err)
-	}
-	if strings.TrimSpace(text) == "" && session.lastAgentError != "" {
-		return ports.AgentResult{}, finishWithError(ctx, cmd, &waited, stderr.String(), "run pi agent", errors.New(session.lastAgentError))
-	}
-
-	var parsed any
-	var statsResp *rpcMessage
-	if req.OutputSchema != nil {
-		var firstValidationErr error
-		var lastValidationErr error
-		parsed, err = validateStructuredOutput(text, req.OutputSchema)
-		if err != nil {
-			firstValidationErr = err
-			lastValidationErr = err
-			for retry := 1; retry <= maxStructuredOutputRetries; retry++ {
-				retryPrompt := buildStructuredOutputRetryPrompt(req.OutputSchema, lastValidationErr, retry, maxStructuredOutputRetries)
-				text, assistantTextResp, err = session.runTurn(ctx, "agentflow-prompt", retryPrompt)
-				if err != nil {
-					return ports.AgentResult{}, finishWithError(ctx, cmd, &waited, stderr.String(), "run pi structured output retry", err)
-				}
-				if strings.TrimSpace(text) == "" && session.lastAgentError != "" {
-					return ports.AgentResult{}, finishWithError(ctx, cmd, &waited, stderr.String(), "run pi agent", errors.New(session.lastAgentError))
-				}
-				parsed, err = validateStructuredOutput(text, req.OutputSchema)
-				if err == nil {
-					break
-				}
-				lastValidationErr = err
-			}
-			if err != nil {
-				return ports.AgentResult{}, finishWithError(ctx, cmd, &waited, stderr.String(), "validate pi structured output", fmt.Errorf("initial response invalid: %v; retry response invalid: %v; final text=%q", firstValidationErr, lastValidationErr, truncateOutput(text)))
-			}
-		}
-	}
-	statsResp, err = session.requestResponse(ctx, "agentflow-stats", "get_session_stats")
-	if err != nil {
-		return ports.AgentResult{}, finishWithError(ctx, cmd, &waited, stderr.String(), "get pi session stats", err)
-	}
-
-	result := ports.AgentResult{
-		Text:      text,
-		RawEvents: session.rawEvents,
-		Metadata: map[string]any{
-			"pi": map[string]any{
-				"assistant_text": msgToMap(assistantTextResp),
-				"session_stats":  msgToMap(statsResp),
-			},
-		},
-	}
-	if req.OutputSchema != nil {
-		result.JSON = parsed
-	}
-	if usage := extractUsage(statsResp); usage != nil {
-		result.Usage = usage
-	}
-
-	_ = stdin.Close()
-	waitErr, ctxErr := waitForProcess(ctx, cmd)
-	waited = true
-	if ctxErr != nil {
-		return ports.AgentResult{}, ctxErr
-	}
-	if waitErr != nil {
-		return ports.AgentResult{}, fmt.Errorf("run pi: %w: stderr=%q", waitErr, truncateOutput(stderr.String()))
-	}
-	return result, nil
+	res, _, err := p.RunWithHandle(ctx, req)
+	return res, err
 }
 
 type rpcSession struct {
@@ -733,34 +627,6 @@ func buildStructuredOutputRetryPrompt(schema map[string]any, validationErr error
 		retry,
 		maxRetries,
 	)
-}
-
-func finishWithError(ctx context.Context, cmd *exec.Cmd, waited *bool, stderr string, label string, err error) error {
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		_, _ = waitForProcess(ctx, cmd)
-		*waited = true
-		return ctxErr
-	}
-	if cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
-	_, _ = waitForProcess(ctx, cmd)
-	*waited = true
-	if stderr != "" {
-		return fmt.Errorf("%s: %w: stderr=%q", label, err, truncateOutput(stderr))
-	}
-	return fmt.Errorf("%s: %w", label, err)
-}
-
-func waitForProcess(ctx context.Context, cmd *exec.Cmd) (error, error) {
-	err := cmd.Wait()
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return err, ctxErr
-	}
-	return err, nil
 }
 
 func truncateOutput(value string) string {

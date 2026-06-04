@@ -96,3 +96,77 @@ Quando `output_schema` está definido, o provider preenche `result.JSON` quando 
 - O sandbox do Claude Code é expresso por políticas de ferramentas do CLI (`--tools` em read-only) e `--permission-mode` em workspace-write; não é equivalente ao sandbox do Codex.
 - O sandbox read-only do Pi é expresso por allowlist de ferramentas do CLI; os demais modos usam o conjunto padrão do Pi.
 - Os testes de integração do Codex dependem do binário `codex` ou de `CODEX_PATH`, então podem ser pulados em ambientes sem o CLI instalado.
+
+## Resiliência de subprocessos (watchdog + restart)
+
+Nós `agent` rodam um subprocesso externo (Codex, Claude Code, Pi). O runtime
+expõe um bloco `resilience:` opcional por nó para reagir à morte do PID e a
+sessões longas sem matar o subprocesso por conta própria. A política padrão
+é conservadora: nunca matar; reiniciar só quando o PID realmente morre; avisar
+quando a sessão passa de uma hora.
+
+### Bloco `resilience:`
+
+```yaml
+nodes:
+  - id: review
+    kind: agent
+    provider: codex
+    prompt: "Review the changed files."
+    resilience:
+      max_process_restarts: 3
+      watchdog_interval_seconds: 5
+      soft_timeout_seconds: 3600
+      on_process_dead: restart
+      on_long_running: warn
+```
+
+| Campo                       | Tipo   | Default        | Significado |
+|-----------------------------|--------|----------------|-------------|
+| `max_process_restarts`      | int    | `3`            | Limite de restarts automáticos quando o PID morre. Após exceder, o nó falha. |
+| `watchdog_interval_seconds` | int    | `5`            | Frequência com que o supervisor checa `Process.Signal(0)` no PID. |
+| `soft_timeout_seconds`      | int    | `3600` (1h)    | Após esse tempo de sessão, dispara `node.long_running` a cada 5 min. **Não mata** o subprocesso. |
+| `on_process_dead`           | string | `restart`      | `restart` \| `fail` \| `pause`. O que fazer quando o PID morre e ainda há budget de restart. |
+| `on_long_running`           | string | `warn`         | `warn` \| `pause`. Política aplicada quando o `soft_timeout_seconds` é ultrapassado. |
+
+### Política de não-morte
+
+O runtime **nunca** envia sinal de kill ao subprocesso durante a execução
+normal. O único caminho que mata o provider é o cancelamento explícito
+(`Ctrl+C`, `workflow cancel`, timeout de `ctx` do run). Isso preserva o
+handshake do CLI e evita corromper sessões em andamento.
+
+### Eventos emitidos
+
+- `node.process_started` — logo após o subprocesso ser lançado, com `pid`.
+- `node.process_died` — quando o watchdog detecta morte do PID, com
+  `restart_count`, `last_error` e `out` (`restart` | `fail` | `pause`).
+- `node.restart` — antes de cada restart automático, com `attempt`.
+- `node.long_running` — a cada 5 min após o `soft_timeout_seconds`, com
+  `elapsed_seconds`.
+- `node.process_exited` — quando o subprocesso termina normalmente.
+
+### Restarts não descontam retries
+
+`max_process_restarts` é ortogonal a `retries`/`max_retries`. Restart de
+processo é uma reação à morte do PID, não à falha lógica do agente. Workflows
+podem pedir ambos: retries para a lógica, restarts para a infraestrutura.
+
+### Circuit breaker do daemon
+
+Independente do nó, o daemon mantém um `CircuitBreaker` por provider
+([`internal/daemon/circuit_breaker.go`](/Users/yuri/git/diasYuri/agentflow/internal/daemon/circuit_breaker.go))
+que observa mortes consecutivas. Quando um provider acumula 6 mortes em uma
+janela de 10, o circuito abre. Enquanto aberto, qualquer workflow que use
+esse provider entra em `paused` com `pause_reason = "unhealthy_provider"`
+antes mesmo de começar. A flag `--allow-unhealthy-provider` no CLI bypassa
+o gate para usuários que querem rodar mesmo assim. O endpoint
+`/v1/providers/health` expõe o estado atual.
+
+### Arquivos envolvidos
+
+- [`internal/core/runtime/handlers/agent_watchdog.go`](/Users/yuri/git/diasYuri/agentflow/internal/core/runtime/handlers/agent_watchdog.go): loop do watchdog e detecção de morte.
+- [`internal/core/runtime/handlers/provider_supervisor.go`](/Users/yuri/git/diasYuri/agentflow/internal/core/runtime/handlers/provider_supervisor.go): política de restart, callback de morte/sucesso para o circuit breaker.
+- [`internal/core/runtime/handlers/dispatch.go`](/Users/yuri/git/diasYuri/agentflow/internal/core/runtime/handlers/dispatch.go): wiring dos hooks do watchdog no dispatch de nó `agent`.
+- [`internal/daemon/circuit_breaker.go`](/Users/yuri/git/diasYuri/agentflow/internal/daemon/circuit_breaker.go): circuit breaker por provider com probe de recuperação.
+- [`internal/adapters/agent/pi/handle.go`](/Users/yuri/git/diasYuri/agentflow/internal/adapters/agent/pi/handle.go): exemplo de adapter que implementa `AgentProviderWithHandle` e `AgentProviderWithHealth` (`stderr` compartilhado entre goroutines protegido por mutex).

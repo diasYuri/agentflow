@@ -214,8 +214,9 @@ func TestProviderReturnsStructuredParseError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected structured parse error")
 	}
-	if !strings.Contains(err.Error(), "final text=") {
-		t.Fatalf("expected final text in error, got %v", err)
+	pe := ports.AsProviderError(err)
+	if pe == nil || !strings.Contains(pe.Error(), "final text=") {
+		t.Fatalf("expected final text in ProviderError, got %v", err)
 	}
 }
 

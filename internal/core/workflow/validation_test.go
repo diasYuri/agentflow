@@ -1239,3 +1239,78 @@ func TestValidateV2AcceptsValidExpressions(t *testing.T) {
 		t.Fatalf("expected valid expressions, got %v", err)
 	}
 }
+
+func TestValidateAcceptsResilienceBlock(t *testing.T) {
+	spec := &WorkflowSpec{
+		Version: "1",
+		Name:    "resilience",
+		Nodes: []NodeSpec{
+			{ID: "r", Kind: NodeKindAgent, Provider: "codex", Prompt: "hi",
+				Resilience: &ResilienceSpec{
+					MaxProcessRestarts: 5,
+					OnProcessDead:      ResiliencePause,
+					OnLongRunning:      ResilienceWarn,
+				}},
+		},
+	}
+	if err := Validate(spec, DefaultProviders(), nil); err != nil {
+		t.Fatalf("expected valid resilience block, got %v", err)
+	}
+}
+
+func TestValidateRejectsInvalidOnProcessDead(t *testing.T) {
+	spec := &WorkflowSpec{
+		Version: "1",
+		Name:    "resilience-bad",
+		Nodes: []NodeSpec{
+			{ID: "r", Kind: NodeKindAgent, Provider: "codex", Prompt: "hi",
+				Resilience: &ResilienceSpec{OnProcessDead: "yolo"}},
+		},
+	}
+	if err := Validate(spec, DefaultProviders(), nil); err == nil {
+		t.Fatal("expected error for invalid on_process_dead")
+	}
+}
+
+func TestValidateRejectsUnsupportedResiliencePoliciesPerField(t *testing.T) {
+	tests := []struct {
+		name       string
+		resilience ResilienceSpec
+	}{
+		{name: "process dead warn", resilience: ResilienceSpec{OnProcessDead: ResilienceWarn}},
+		{name: "long running restart", resilience: ResilienceSpec{OnLongRunning: ResilienceRestart}},
+		{name: "long running fail", resilience: ResilienceSpec{OnLongRunning: ResilienceFail}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := &WorkflowSpec{
+				Version: "1",
+				Name:    "resilience-bad",
+				Nodes: []NodeSpec{
+					{ID: "r", Kind: NodeKindAgent, Provider: "codex", Prompt: "hi", Resilience: &tt.resilience},
+				},
+			}
+			if err := Validate(spec, DefaultProviders(), nil); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+}
+
+func TestEffectiveResilienceMergesDefaults(t *testing.T) {
+	r := EffectiveResilience(NodeSpec{Resilience: &ResilienceSpec{OnProcessDead: ResilienceFail}})
+	if r.MaxProcessRestarts != 3 || r.WatchdogIntervalSeconds != 5 || r.SoftTimeoutSeconds != 3600 {
+		t.Fatalf("expected default retries/watchdog/timeout, got %+v", r)
+	}
+	if r.OnProcessDead != ResilienceFail {
+		t.Fatalf("expected on_process_dead=fail, got %s", r.OnProcessDead)
+	}
+	if r.OnLongRunning != ResilienceWarn {
+		t.Fatalf("expected on_long_running=warn, got %s", r.OnLongRunning)
+	}
+
+	empty := EffectiveResilience(NodeSpec{})
+	if empty.OnProcessDead != ResilienceRestart {
+		t.Fatalf("expected default restart, got %s", empty.OnProcessDead)
+	}
+}

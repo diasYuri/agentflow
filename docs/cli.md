@@ -22,7 +22,7 @@ Em [`internal/cli/root.go`](/Users/yuri/git/diasYuri/agentflow/internal/cli/root
 - `validate <workflow>`: valida o workflow e imprime um resumo no formato `valid: <nome> (<n> nodes)`.
 - `graph <workflow>`: valida o workflow e imprime o grafo em Mermaid.
 - `dry-run <workflow>`: resolve entradas, monta o plano e imprime um JSON com `workflow`, `inputs`, `order` e `nodes`.
-- `workflow run <workflow>`: resolve o workflow no CLI, envia o caminho absoluto ao daemon e imprime `run_id`, `run_dir` e `status`.
+- `workflow run <workflow>`: resolve o workflow no CLI, envia o caminho absoluto ao daemon e imprime `run_id`, `run_dir` e `status`. Aceita `--allow-unhealthy-provider` para iniciar mesmo quando o daemon tem o circuit breaker aberto para algum provider usado pelo workflow.
 - `workflow list`: lista definições locais de workflows disponíveis para execução.
 - `workflow definitions <workflow>`: detalha uma definição de workflow, incluindo inputs, outputs e grafo Mermaid.
 - `workflow runs`: lista runs conhecidos pelo daemon.
@@ -65,6 +65,7 @@ As entradas são combinadas nesta ordem:
 7. `--claude-path` aponta para o binário `claude` usado pelo provider `claude`.
 8. `--pi-path` aponta para o binário `pi` usado pelo provider `pi`.
 9. `--tag <name>` atribui um nome amigável opcional ao run. A tag é exibida em `workflow runs`, `workflow status` e preservada nos artefatos do run.
+10. `--allow-unhealthy-provider` desativa o gate do circuit breaker do daemon: o run é iniciado mesmo se algum provider usado pelo workflow estiver com circuito aberto. Por padrão o run entra em `paused` com `pause_reason = "unhealthy_provider"`. Use com cuidado.
 
 Quando a execução vai para o daemon, esses caminhos são enviados na requisição do run. Ao iniciar o `agentflowd`, a CLI também propaga `--codex-path` como `AGENTFLOW_CODEX_PATH`, `--claude-path` como `AGENTFLOW_CLAUDE_PATH` e `--pi-path` como `AGENTFLOW_PI_PATH`. Se o caminho do Claude ou do Pi não for informado, os adapters ainda podem resolver `CLAUDE_PATH`, `PI_PATH` ou o binário correspondente no `PATH`.
 

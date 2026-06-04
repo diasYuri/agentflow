@@ -56,11 +56,14 @@ func (uc *RunWorkflowUseCase) DryRun(ctx context.Context, opts RunOptions) (core
 }
 
 func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResult, error) {
+	svc := uc.services()
+	svc.OnProviderDeath = opts.OnProviderDeath
+	svc.OnProviderSuccess = opts.OnProviderSuccess
 	if opts.ResumeRunID != "" {
 		if opts.DryRun {
 			return RunResult{}, fmt.Errorf("dry-run is not supported when resuming a run")
 		}
-		return handlers.Execute(ctx, uc.services(), handlers.ExecutionRequest{
+		return handlers.Execute(ctx, svc, handlers.ExecutionRequest{
 			ResumeRunID: opts.ResumeRunID,
 			WorkingDir:  opts.WorkingDir,
 			Pause:       opts.Pause,
@@ -74,7 +77,7 @@ func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResu
 	if opts.DryRun {
 		return RunResult{Status: corerun.RunPlanned, Plan: prepared.plan}, nil
 	}
-	return handlers.Execute(ctx, uc.services(), handlers.ExecutionRequest{
+	return handlers.Execute(ctx, svc, handlers.ExecutionRequest{
 		RunID:              opts.RunID,
 		WorkflowSourcePath: prepared.sourcePath,
 		Plan:               prepared.plan,

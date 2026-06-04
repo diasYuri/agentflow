@@ -164,6 +164,26 @@ nodes:
 
 When a step produces multiple nodes, the caller node **must** declare an `id`, which is used as a prefix for all generated node IDs and their dependencies.
 
+### `resilience:` (agent nodes only)
+
+Per-node configuration for the subprocess watchdog. See [`docs/agent-nodes.md`](docs/agent-nodes.md#resiliência-de-subprocessos-watchdog--restart) for the full policy. Quick reference:
+
+```yaml
+nodes:
+  - id: review
+    kind: agent
+    provider: codex
+    prompt: "Review the changes."
+    resilience:
+      max_process_restarts: 3
+      watchdog_interval_seconds: 5
+      soft_timeout_seconds: 3600
+      on_process_dead: restart   # restart | fail | pause
+      on_long_running: warn       # warn | pause
+```
+
+The default `resilience:` is applied automatically when the block is omitted.
+
 ```yaml
 steps:
   pipeline:

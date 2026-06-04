@@ -460,7 +460,47 @@ func validateNode(spec *WorkflowSpec, node NodeSpec, providers ProviderLookup) e
 	if node.Timeout < 0 {
 		return fmt.Errorf("timeout must be >= 0")
 	}
+	if node.Resilience != nil {
+		if err := validateResilience(*node.Resilience); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func validateResilience(r ResilienceSpec) error {
+	if r.MaxProcessRestarts < 0 {
+		return fmt.Errorf("resilience.max_process_restarts must be >= 0")
+	}
+	if r.WatchdogIntervalSeconds < 0 {
+		return fmt.Errorf("resilience.watchdog_interval_seconds must be >= 0")
+	}
+	if r.SoftTimeoutSeconds < 0 {
+		return fmt.Errorf("resilience.soft_timeout_seconds must be >= 0")
+	}
+	if r.OnProcessDead != "" && !isValidProcessDeadPolicy(r.OnProcessDead) {
+		return fmt.Errorf("resilience.on_process_dead must be one of restart, fail, pause")
+	}
+	if r.OnLongRunning != "" && !isValidLongRunningPolicy(r.OnLongRunning) {
+		return fmt.Errorf("resilience.on_long_running must be one of warn, pause")
+	}
+	return nil
+}
+
+func isValidProcessDeadPolicy(p ResiliencePolicy) bool {
+	switch p {
+	case ResilienceRestart, ResilienceFail, ResiliencePause:
+		return true
+	}
+	return false
+}
+
+func isValidLongRunningPolicy(p ResiliencePolicy) bool {
+	switch p {
+	case ResilienceWarn, ResiliencePause:
+		return true
+	}
+	return false
 }
 
 func validateExtensionNode(node NodeSpec) error {

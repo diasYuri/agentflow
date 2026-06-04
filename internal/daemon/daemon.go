@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/thejerf/suture/v4"
+
+	"github.com/diasYuri/agentflow/internal/app"
+	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 )
 
 func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
@@ -59,8 +62,17 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		return err
 	}
 	defer store.Close()
+	health := app.NewProviderHealthRegistry(app.RuntimeOptions{
+		CodexPath:        firstNonEmpty(cfg.CodexPath, os.Getenv("AGENTFLOW_CODEX_PATH")),
+		ClaudePath:       firstNonEmpty(cfg.ClaudePath, os.Getenv("AGENTFLOW_CLAUDE_PATH")),
+		PiPath:           firstNonEmpty(cfg.PiPath, os.Getenv("AGENTFLOW_PI_PATH")),
+		FakeProviderPath: firstNonEmpty(cfg.FakeProviderPath, os.Getenv("AGENTFLOW_FAKE_PROVIDER_PATH")),
+	})
 	manager := NewManagerWithStore(cfg, runSupervisor, logger, store)
-	server := NewServer(cfg, manager, startedAt, stop, logger)
+	breaker := NewCircuitBreaker(CircuitBreakerConfig{}, health, nil, logger, defaultProviderNames(health)...)
+	breaker.Start(ctx)
+	manager.SetCircuitBreaker(breaker)
+	server := NewServer(cfg, manager, startedAt, stop, logger, health)
 
 	root := suture.New("agentflowd", suture.Spec{
 		EventHook: func(event suture.Event) {
@@ -73,9 +85,19 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	root.Add(server)
 	logger.Info("agentflowd starting", "socket", cfg.SocketPath, "run_root", cfg.RunRoot)
 	err = root.Serve(ctx)
+	breaker.Stop()
 	if err == nil || errors.Is(err, suture.ErrDoNotRestart) {
 		logger.Info("agentflowd stopped")
 		return nil
 	}
 	return err
+}
+
+// defaultProviderNames returns the names known to the health
+// registry in a stable order. Used to seed the breaker.
+func defaultProviderNames(health *coreports.MultiProviderHealth) []string {
+	if health == nil {
+		return nil
+	}
+	return health.Names()
 }

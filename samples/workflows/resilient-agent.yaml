@@ -1,0 +1,36 @@
+version: "1"
+name: resilient-agent
+description: "Demonstrates the resilience: block on agent nodes."
+
+defaults:
+  timeout: 1800
+  retries: 0
+
+nodes:
+  - id: review
+    kind: agent
+    provider: codex
+    prompt: "Review the changed files in this repository."
+    resilience:
+      max_process_restarts: 3
+      watchdog_interval_seconds: 5
+      soft_timeout_seconds: 3600
+      on_process_dead: restart
+      on_long_running: warn
+
+  - id: followup
+    kind: agent
+    depends_on: [review]
+    provider: claude
+    prompt: "Summarize the review and propose follow-up actions."
+    resilience:
+      on_process_dead: fail
+
+  - id: paused_followup
+    kind: agent
+    depends_on: [followup]
+    provider: pi
+    prompt: "Implement the highest-priority follow-up."
+    resilience:
+      on_process_dead: pause
+      on_long_running: pause

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,6 +32,8 @@ type nodeDispatcher func(
 	item any,
 	attempt int,
 ) (dispatchOutput, corerun.NodeStatus, error)
+
+var errRunPausedOnUnhealthyProvider = errors.New("run paused on unhealthy provider")
 
 var nodeDispatchers = map[coreworkflow.NodeKind]nodeDispatcher{
 	coreworkflow.NodeKindNoop:      dispatchNoopNode,
@@ -206,14 +209,40 @@ func dispatchAgentNode(ctx context.Context, e *Executor, state *ExecutionState, 
 	}
 	state.incrementAgentCalls(node.ID)
 	sandbox := effectiveAgentSandbox(node)
-	result, err := provider.Run(ctx, coreports.AgentRequest{
+	resilience := coreworkflow.EffectiveResilience(node)
+	supervisor := NewSupervisor(SupervisorConfig{
+		NodeID:     node.ID,
+		Provider:   providerName,
+		InstanceID: instanceID,
+		Attempt:    attempt,
+		Resilience: resilience,
+		Debug:      debugAgentEvents(),
+		Hooks: WatchdogHooks{
+			Emitter:           e,
+			State:             state,
+			NodeID:            node.ID,
+			OnProcessDead:     resilience.OnProcessDead,
+			OnLongRunning:     resilience.OnLongRunning,
+			OnProviderDeath:   state.providerDeathCallback(),
+			OnProviderSuccess: state.providerSuccessCallback(),
+		},
+	})
+	out := supervisor.RunOnce(ctx, provider, coreports.AgentRequest{
 		RunID: state.runID, NodeID: node.ID, InstanceID: instanceID, Attempt: attempt, Provider: providerName,
 		Model: node.Model, System: node.System, Prompt: prompt, WorkingDir: resolvePath(state.baseWorkingDir, effectiveWorkingDir(state.plan.Workflow, node)),
 		Env: node.Env, OutputSchema: node.OutputSchema, Sandbox: sandbox,
 	})
-	if err != nil {
-		return dispatchOutput{}, corerun.NodeFailed, err
+	if out.PauseRequested {
+		state.requestPauseOnUnhealthy(node.ID)
+		return dispatchOutput{}, corerun.NodeFailed, fmt.Errorf("provider %q: %w", providerName, errRunPausedOnUnhealthyProvider)
 	}
+	if out.Err != nil {
+		if isProviderCancel(out.Err) {
+			return dispatchOutput{}, corerun.NodeCancelled, out.Err
+		}
+		return dispatchOutput{}, corerun.NodeFailed, out.Err
+	}
+	result := out.Result
 	var costUSD float64
 	if result.Metadata != nil {
 		if c, ok := result.Metadata["claude_cost_usd"].(float64); ok {
@@ -237,6 +266,20 @@ func dispatchAgentNode(ctx context.Context, e *Executor, state *ExecutionState, 
 		return dispatchOutput{Output: result.JSON}, corerun.NodeSuccess, nil
 	}
 	return dispatchOutput{Output: result.Text}, corerun.NodeSuccess, nil
+}
+
+func isProviderCancel(err error) bool {
+	pe := coreports.AsProviderError(err)
+	return pe != nil && pe.Kind == coreports.ProviderErrorCancelled
+}
+
+func debugAgentEvents() bool {
+	v := strings.TrimSpace(os.Getenv("AGENTFLOW_DEBUG_AGENT"))
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 func resolveExtensionDir(baseWorkingDir string, name string) (string, error) {

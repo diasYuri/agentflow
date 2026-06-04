@@ -58,7 +58,8 @@ func TestRunRejectsEmptyPrompt(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for empty prompt")
 	}
-	if err.Error() != "prompt is required" {
-		t.Fatalf("unexpected error: %v", err)
+	pe := ports.AsProviderError(err)
+	if pe == nil || pe.Kind != ports.ProviderErrorValidationFailed {
+		t.Fatalf("expected validation_failed ProviderError, got %v", err)
 	}
 }

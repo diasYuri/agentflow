@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"io"
 
 	claudeagent "github.com/diasYuri/agentflow/internal/adapters/agent/claude"
@@ -31,6 +32,53 @@ type RuntimeOptions struct {
 	Workflows        ports.WorkflowRepository
 }
 
+// NewProviderHealthRegistry builds a *MultiProviderHealth from the
+// given binary paths. Each adapter's ProviderHealthSelf is wrapped
+// in a context-aware ping closure. The fake provider is included
+// when its path is non-empty.
+func NewProviderHealthRegistry(opts RuntimeOptions) *ports.MultiProviderHealth {
+	providers := agentProviders(opts)
+	pings := make(map[string]func(context.Context) error, len(providers))
+	for name, p := range providers {
+		healthAware, ok := p.(ports.AgentProviderWithHealth)
+		if !ok {
+			continue
+		}
+		provider := healthAware
+		pings[name] = func(ctx context.Context) error {
+			pingDone := make(chan error, 1)
+			go func() {
+				pingDone <- provider.ProviderHealthSelf()
+			}()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case err := <-pingDone:
+				return err
+			}
+		}
+	}
+	return ports.NewMultiProviderHealth(pings)
+}
+
+// agentProviders returns the map of name→AgentProvider used by the
+// use case, so the health registry can mirror it. Exposed for the
+// daemon wiring; the use case itself still constructs it
+// internally.
+func agentProviders(opts RuntimeOptions) map[string]ports.AgentProvider {
+	providers := map[string]ports.AgentProvider{
+		"codex":  codexagent.New(opts.CodexPath),
+		"claude": claudeagent.New(opts.ClaudePath),
+		"pi":     piagent.New(opts.PiPath),
+	}
+	if opts.FakeProviderPath != "" {
+		if fakeProv, err := fakeagent.NewFromPath(opts.FakeProviderPath); err == nil {
+			providers["fake"] = fakeProv
+		}
+	}
+	return providers
+}
+
 func NewRunWorkflowUseCase(opts RuntimeOptions) (*runworkflow.RunWorkflowUseCase, error) {
 	eventSink, err := jsonl.New(opts.EventsJSONL)
 	if err != nil {
@@ -44,17 +92,13 @@ func NewRunWorkflowUseCase(opts RuntimeOptions) (*runworkflow.RunWorkflowUseCase
 		}
 		sink = multi.New(eventSink, stdout.New(opts.EventWriter, logFormat))
 	}
-	providers := map[string]ports.AgentProvider{
-		"codex":  codexagent.New(opts.CodexPath),
-		"claude": claudeagent.New(opts.ClaudePath),
-		"pi":     piagent.New(opts.PiPath),
-	}
+	providers := agentProviders(opts)
 	if opts.FakeProviderPath != "" {
-		fakeProv, err := fakeagent.NewFromPath(opts.FakeProviderPath)
-		if err != nil {
-			return nil, err
+		if _, ok := providers["fake"]; !ok {
+			if fakeProv, err := fakeagent.NewFromPath(opts.FakeProviderPath); err == nil {
+				providers["fake"] = fakeProv
+			}
 		}
-		providers["fake"] = fakeProv
 	}
 	registry := ports.NewStaticAgentProviderRegistry(providers)
 	worktreeRegistry := ports.NewStaticWorktreeProviderRegistry(map[string]ports.WorktreeProvider{

@@ -25,31 +25,8 @@ func New(claudePath string) *Provider {
 }
 
 func (p *Provider) Run(ctx context.Context, req ports.AgentRequest) (ports.AgentResult, error) {
-	args, err := buildArgs(req)
-	if err != nil {
-		return ports.AgentResult{}, err
-	}
-
-	cmd := exec.CommandContext(ctx, resolveClaudePath(p.claudePath), args...)
-	cmd.Env = envMapToList(mergeClaudeEnv(req.Env))
-	if req.WorkingDir != "" {
-		cmd.Dir = req.WorkingDir
-	}
-	cmd.Stdin = strings.NewReader(req.Prompt)
-
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return ports.AgentResult{}, fmt.Errorf("run claude: %w: stdout=%q stderr=%q", err, truncateOutput(stdout.String()), truncateOutput(stderr.String()))
-	}
-
-	result, err := parseClaudeResult(stdout.Bytes(), req.OutputSchema != nil)
-	if err != nil {
-		return ports.AgentResult{}, fmt.Errorf("parse claude output: %w: stdout=%q stderr=%q", err, truncateOutput(stdout.String()), truncateOutput(stderr.String()))
-	}
-	return result, nil
+	res, _, err := p.RunWithHandle(ctx, req)
+	return res, err
 }
 
 func buildArgs(req ports.AgentRequest) ([]string, error) {

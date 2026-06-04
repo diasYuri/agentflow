@@ -15,22 +15,24 @@ import (
 
 	"github.com/thejerf/suture/v4"
 
+	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
 )
 
 type Server struct {
 	cfg       Config
 	manager   *Manager
+	health    *coreports.MultiProviderHealth
 	startedAt time.Time
 	stop      context.CancelFunc
 	logger    *slog.Logger
 }
 
-func NewServer(cfg Config, manager *Manager, startedAt time.Time, stop context.CancelFunc, logger *slog.Logger) *Server {
+func NewServer(cfg Config, manager *Manager, startedAt time.Time, stop context.CancelFunc, logger *slog.Logger, health *coreports.MultiProviderHealth) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{cfg: cfg, manager: manager, startedAt: startedAt, stop: stop, logger: logger}
+	return &Server{cfg: cfg, manager: manager, health: health, startedAt: startedAt, stop: stop, logger: logger}
 }
 
 func (s *Server) Serve(ctx context.Context) error {
@@ -80,6 +82,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/v1/workflow-definitions/", s.handleWorkflowDefinition)
 	mux.HandleFunc("/v1/workflows", s.handleWorkflows)
 	mux.HandleFunc("/v1/workflows/", s.handleWorkflow)
+	mux.HandleFunc("/v1/providers/health", s.handleProviderHealth)
 	registerDebugRoutes(mux)
 	return mux
 }
@@ -105,6 +108,33 @@ func (s *Server) handleDaemonStop(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.stop()
 	writeJSON(w, http.StatusOK, StopResponse{Stopping: true})
+}
+
+func (s *Server) handleProviderHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	resp := ProviderHealthResponse{Providers: []ProviderHealthEntry{}}
+	if breaker := s.manager.CircuitBreaker(); breaker != nil {
+		for _, st := range breaker.AllStatus() {
+			resp.Providers = append(resp.Providers, ProviderHealthEntry{
+				Name:        st.Name,
+				Available:   st.Available,
+				Reason:      st.Reason,
+				CircuitOpen: st.CircuitOpen,
+			})
+		}
+	} else if s.health != nil {
+		for _, st := range s.health.All() {
+			resp.Providers = append(resp.Providers, ProviderHealthEntry{
+				Name:      st.Name,
+				Available: st.Available,
+				Reason:    st.Reason,
+			})
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleWorkflows(w http.ResponseWriter, r *http.Request) {

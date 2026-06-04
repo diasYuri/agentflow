@@ -55,22 +55,27 @@ type DaemonStatus struct {
 }
 
 type RunWorkflowRequest struct {
-	WorkflowRef      string         `json:"workflow_ref"`
-	Inputs           map[string]any `json:"inputs,omitempty"`
-	Vars             map[string]any `json:"vars,omitempty"`
-	MaxConcurrency   int            `json:"max_concurrency,omitempty"`
-	WorkingDir       string         `json:"working_dir,omitempty"`
-	CodexPath        string         `json:"codex_path,omitempty"`
-	ClaudePath       string         `json:"claude_path,omitempty"`
-	PiPath           string         `json:"pi_path,omitempty"`
-	FakeProviderPath string         `json:"fake_provider_path,omitempty"`
-	LogFormat        string         `json:"log_format,omitempty"`
-	EventsJSONL      string         `json:"events_jsonl,omitempty"`
-	RunRoot          string         `json:"run_root,omitempty"`
-	OutputDir        string         `json:"output_dir,omitempty"`
-	DryRun           bool           `json:"dry_run,omitempty"`
-	Tag              string         `json:"tag,omitempty"`
-	Priority         int            `json:"priority,omitempty"`
+	WorkflowRef           string         `json:"workflow_ref"`
+	Inputs                map[string]any `json:"inputs,omitempty"`
+	Vars                  map[string]any `json:"vars,omitempty"`
+	MaxConcurrency        int            `json:"max_concurrency,omitempty"`
+	WorkingDir            string         `json:"working_dir,omitempty"`
+	CodexPath             string         `json:"codex_path,omitempty"`
+	ClaudePath            string         `json:"claude_path,omitempty"`
+	PiPath                string         `json:"pi_path,omitempty"`
+	FakeProviderPath      string         `json:"fake_provider_path,omitempty"`
+	LogFormat             string         `json:"log_format,omitempty"`
+	EventsJSONL           string         `json:"events_jsonl,omitempty"`
+	RunRoot               string         `json:"run_root,omitempty"`
+	OutputDir             string         `json:"output_dir,omitempty"`
+	DryRun                bool           `json:"dry_run,omitempty"`
+	Tag                   string         `json:"tag,omitempty"`
+	Priority              int            `json:"priority,omitempty"`
+	// AllowUnhealthyProvider, when true, lets the run start even
+	// when a provider circuit is open. By default, an open
+	// circuit auto-pauses the run with reason
+	// "unhealthy_provider".
+	AllowUnhealthyProvider bool `json:"allow_unhealthy_provider,omitempty"`
 }
 
 type WorkflowRun struct {
@@ -303,6 +308,17 @@ type ResumeWorkflowResponse struct {
 
 type StopResponse struct {
 	Stopping bool `json:"stopping"`
+}
+
+type ProviderHealthEntry struct {
+	Name        string `json:"name"`
+	Available   bool   `json:"available"`
+	Reason      string `json:"reason,omitempty"`
+	CircuitOpen bool   `json:"circuit_open"`
+}
+
+type ProviderHealthResponse struct {
+	Providers []ProviderHealthEntry `json:"providers"`
 }
 
 func runOptions(req RunWorkflowRequest, runID string) runworkflow.RunOptions {
