@@ -8,7 +8,7 @@ func TestNewRunWorkflowUseCaseRegistersAgentProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, provider := range []string{"codex", "claude", "pi"} {
+	for _, provider := range []string{"codex", "claude", "pi", "opencode"} {
 		if !uc.Agents.HasProvider(provider) {
 			t.Fatalf("expected provider %q to be registered", provider)
 		}

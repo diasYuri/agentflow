@@ -245,7 +245,7 @@ func checkBinaries(deps doctorDeps) doctorGroup {
 		getenv = os.Getenv
 	}
 
-	for _, name := range []string{"codex", "claude", "bun", "agentflow-extension-rpc"} {
+	for _, name := range []string{"codex", "claude", "opencode", "bun", "agentflow-extension-rpc"} {
 		if name == "agentflow-extension-rpc" {
 			if path := getenv("AGENTFLOW_EXTENSION_RPC"); path != "" {
 				checks = append(checks, doctorCheck{

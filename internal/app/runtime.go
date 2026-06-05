@@ -7,6 +7,7 @@ import (
 	claudeagent "github.com/diasYuri/agentflow/internal/adapters/agent/claude"
 	codexagent "github.com/diasYuri/agentflow/internal/adapters/agent/codex"
 	fakeagent "github.com/diasYuri/agentflow/internal/adapters/agent/fake"
+	opencodeagent "github.com/diasYuri/agentflow/internal/adapters/agent/opencode"
 	piagent "github.com/diasYuri/agentflow/internal/adapters/agent/pi"
 	"github.com/diasYuri/agentflow/internal/adapters/events/jsonl"
 	"github.com/diasYuri/agentflow/internal/adapters/events/multi"
@@ -24,6 +25,7 @@ type RuntimeOptions struct {
 	CodexPath        string
 	ClaudePath       string
 	PiPath           string
+	OpencodePath     string
 	FakeProviderPath string
 	LogFormat        string
 	EventsJSONL      string
@@ -67,9 +69,10 @@ func NewProviderHealthRegistry(opts RuntimeOptions) *ports.MultiProviderHealth {
 // internally.
 func agentProviders(opts RuntimeOptions) map[string]ports.AgentProvider {
 	providers := map[string]ports.AgentProvider{
-		"codex":  codexagent.New(opts.CodexPath),
-		"claude": claudeagent.New(opts.ClaudePath),
-		"pi":     piagent.New(opts.PiPath),
+		"codex":    codexagent.New(opts.CodexPath),
+		"claude":   claudeagent.New(opts.ClaudePath),
+		"pi":       piagent.New(opts.PiPath),
+		"opencode": opencodeagent.New(opts.OpencodePath),
 	}
 	if opts.FakeProviderPath != "" {
 		if fakeProv, err := fakeagent.NewFromPath(opts.FakeProviderPath); err == nil {

@@ -197,8 +197,8 @@ func TestDoctorCheckBinaries(t *testing.T) {
 		},
 	}
 	group := checkBinaries(deps)
-	if len(group.Checks) != 5 {
-		t.Fatalf("expected 5 checks, got %d", len(group.Checks))
+	if len(group.Checks) != 6 {
+		t.Fatalf("expected 6 checks, got %d", len(group.Checks))
 	}
 	if group.Checks[0].Name != "codex" || group.Checks[0].Status != "warn" {
 		t.Fatalf("expected codex warn, got %q %q", group.Checks[0].Name, group.Checks[0].Status)
@@ -206,14 +206,17 @@ func TestDoctorCheckBinaries(t *testing.T) {
 	if group.Checks[1].Name != "claude" || group.Checks[1].Status != "warn" {
 		t.Fatalf("expected claude warn, got %q %q", group.Checks[1].Name, group.Checks[1].Status)
 	}
-	if group.Checks[2].Name != "bun" || group.Checks[2].Status != "warn" {
-		t.Fatalf("expected bun warn, got %q %q", group.Checks[2].Name, group.Checks[2].Status)
+	if group.Checks[2].Name != "opencode" || group.Checks[2].Status != "warn" {
+		t.Fatalf("expected opencode warn, got %q %q", group.Checks[2].Name, group.Checks[2].Status)
 	}
-	if group.Checks[3].Name != "agentflow-extension-rpc" || group.Checks[3].Status != "warn" {
-		t.Fatalf("expected agentflow-extension-rpc warn, got %q %q", group.Checks[3].Name, group.Checks[3].Status)
+	if group.Checks[3].Name != "bun" || group.Checks[3].Status != "warn" {
+		t.Fatalf("expected bun warn, got %q %q", group.Checks[3].Name, group.Checks[3].Status)
 	}
-	if group.Checks[4].Name != "go" || group.Checks[4].Status != "ok" {
-		t.Fatalf("expected go ok, got %q %q", group.Checks[4].Name, group.Checks[4].Status)
+	if group.Checks[4].Name != "agentflow-extension-rpc" || group.Checks[4].Status != "warn" {
+		t.Fatalf("expected agentflow-extension-rpc warn, got %q %q", group.Checks[4].Name, group.Checks[4].Status)
+	}
+	if group.Checks[5].Name != "go" || group.Checks[5].Status != "ok" {
+		t.Fatalf("expected go ok, got %q %q", group.Checks[5].Name, group.Checks[5].Status)
 	}
 }
 
@@ -229,8 +232,8 @@ func TestDoctorCheckBinariesSkipsGoOutsideDevelopmentBuild(t *testing.T) {
 		},
 	}
 	group := checkBinaries(deps)
-	if len(group.Checks) != 4 {
-		t.Fatalf("expected 4 checks when not in development mode, got %d", len(group.Checks))
+	if len(group.Checks) != 5 {
+		t.Fatalf("expected 5 checks when not in development mode, got %d", len(group.Checks))
 	}
 	for _, check := range group.Checks {
 		if check.Name == "go" {

@@ -157,7 +157,7 @@ func validateWorktree(w WorktreeSpec, providers ProviderLookup) error {
 		}
 	} else {
 		switch w.Provider {
-		case "codex", "claude", "pi":
+		case "codex", "claude", "pi", "opencode":
 		default:
 			return fmt.Errorf("unknown worktree agent provider %q", w.Provider)
 		}
@@ -938,5 +938,5 @@ func flattenNodeScope(nodes []NodeSpec) map[string]NodeSpec {
 }
 
 func DefaultProviders() StaticProviderSet {
-	return StaticProviderSet{"codex": {}, "claude": {}, "pi": {}}
+	return StaticProviderSet{"codex": {}, "claude": {}, "pi": {}, "opencode": {}}
 }

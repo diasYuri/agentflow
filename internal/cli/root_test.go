@@ -982,6 +982,30 @@ func TestDaemonProviderEnvIncludesPiPath(t *testing.T) {
 	}
 }
 
+func TestDaemonProviderEnvIncludesOpencodePath(t *testing.T) {
+	env, err := daemonProviderEnv([]string{"PATH=/usr/bin"}, &options{
+		codexPath:    "/tmp/codex",
+		claudePath:   "/tmp/claude",
+		piPath:       "/tmp/pi",
+		opencodePath: "/tmp/opencode",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	joined := "\n" + strings.Join(env, "\n") + "\n"
+	for _, want := range []string{
+		"\nAGENTFLOW_CODEX_PATH=/tmp/codex\n",
+		"\nAGENTFLOW_CLAUDE_PATH=/tmp/claude\n",
+		"\nAGENTFLOW_PI_PATH=/tmp/pi\n",
+		"\nAGENTFLOW_OPENCODE_PATH=/tmp/opencode\n",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected env %q in %#v", strings.TrimSpace(want), env)
+		}
+	}
+}
+
 func TestDaemonProviderEnvNormalizesRelativePaths(t *testing.T) {
 	dir := t.TempDir()
 	oldwd, err := os.Getwd()

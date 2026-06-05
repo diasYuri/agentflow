@@ -24,6 +24,7 @@ type Schedule struct {
 	CodexPath       string         `json:"codex_path,omitempty"`
 	ClaudePath      string         `json:"claude_path,omitempty"`
 	PiPath          string         `json:"pi_path,omitempty"`
+	OpencodePath    string         `json:"opencode_path,omitempty"`
 	LogFormat       string         `json:"log_format,omitempty"`
 	EventsJSONL     string         `json:"events_jsonl,omitempty"`
 	Tag             string         `json:"tag,omitempty"`

@@ -23,6 +23,7 @@ type SpecParams struct {
 	CodexPath      string
 	ClaudePath     string
 	PiPath         string
+	OpencodePath   string
 	LogFormat      string
 	EventsJSONL    string
 	Tag            string
@@ -41,6 +42,7 @@ func BuildSpec(params SpecParams) (app.Schedule, error) {
 		CodexPath:      strings.TrimSpace(params.CodexPath),
 		ClaudePath:     strings.TrimSpace(params.ClaudePath),
 		PiPath:         strings.TrimSpace(params.PiPath),
+		OpencodePath:   strings.TrimSpace(params.OpencodePath),
 		LogFormat:      strings.TrimSpace(params.LogFormat),
 		EventsJSONL:    strings.TrimSpace(params.EventsJSONL),
 		Tag:            strings.TrimSpace(params.Tag),
@@ -102,6 +104,9 @@ func RunArgs(schedule app.Schedule) ([]string, error) {
 	}
 	if schedule.PiPath != "" {
 		args = append(args, "--pi-path", schedule.PiPath)
+	}
+	if schedule.OpencodePath != "" {
+		args = append(args, "--opencode-path", schedule.OpencodePath)
 	}
 	if schedule.LogFormat != "" {
 		args = append(args, "--log-format", schedule.LogFormat)

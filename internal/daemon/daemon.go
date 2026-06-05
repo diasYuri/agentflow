@@ -66,6 +66,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		CodexPath:        firstNonEmpty(cfg.CodexPath, os.Getenv("AGENTFLOW_CODEX_PATH")),
 		ClaudePath:       firstNonEmpty(cfg.ClaudePath, os.Getenv("AGENTFLOW_CLAUDE_PATH")),
 		PiPath:           firstNonEmpty(cfg.PiPath, os.Getenv("AGENTFLOW_PI_PATH")),
+		OpencodePath:     firstNonEmpty(cfg.OpencodePath, os.Getenv("AGENTFLOW_OPENCODE_PATH")),
 		FakeProviderPath: firstNonEmpty(cfg.FakeProviderPath, os.Getenv("AGENTFLOW_FAKE_PROVIDER_PATH")),
 	})
 	manager := NewManagerWithStore(cfg, runSupervisor, logger, store)

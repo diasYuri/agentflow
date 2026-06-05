@@ -38,6 +38,7 @@ type options struct {
 	codexPath             string
 	claudePath            string
 	piPath                string
+	opencodePath          string
 	fakeProviderPath      string
 	logFormat             string
 	eventsJSONL           string
@@ -855,6 +856,7 @@ func newDaemonStartCommand(opts *options) *cobra.Command {
 	cmd.Flags().StringVar(&opts.codexPath, "codex-path", "", "path to codex binary for daemon workflow runs")
 	cmd.Flags().StringVar(&opts.claudePath, "claude-path", "", "path to claude binary for daemon workflow runs")
 	cmd.Flags().StringVar(&opts.piPath, "pi-path", "", "path to pi binary for daemon workflow runs")
+	cmd.Flags().StringVar(&opts.opencodePath, "opencode-path", "", "path to opencode binary for daemon workflow runs")
 	cmd.Flags().StringVar(&opts.fakeProviderPath, "fake-provider-path", "", "path to fake provider responses JSON for daemon workflow runs")
 	return cmd
 }
@@ -910,6 +912,7 @@ func addCommonFlags(cmd *cobra.Command, opts *options) {
 	cmd.Flags().StringVar(&opts.codexPath, "codex-path", "", "path to codex binary")
 	cmd.Flags().StringVar(&opts.claudePath, "claude-path", "", "path to claude binary")
 	cmd.Flags().StringVar(&opts.piPath, "pi-path", "", "path to pi binary")
+	cmd.Flags().StringVar(&opts.opencodePath, "opencode-path", "", "path to opencode binary")
 	cmd.Flags().StringVar(&opts.fakeProviderPath, "fake-provider-path", "", "path to fake provider responses JSON")
 	cmd.Flags().StringVar(&opts.logFormat, "log-format", "text", "text or json")
 	cmd.Flags().StringVar(&opts.eventsJSONL, "events-jsonl", "", "events JSONL path")
@@ -922,6 +925,7 @@ func buildUseCase(opts *options) (*runworkflow.RunWorkflowUseCase, error) {
 		CodexPath:        opts.codexPath,
 		ClaudePath:       opts.claudePath,
 		PiPath:           opts.piPath,
+		OpencodePath:     opts.opencodePath,
 		FakeProviderPath: opts.fakeProviderPath,
 		LogFormat:        opts.logFormat,
 		EventsJSONL:      opts.eventsJSONL,
@@ -945,6 +949,11 @@ func daemonProviderEnv(base []string, opts *options) ([]string, error) {
 		return nil, err
 	} else if path != "" {
 		env = append(env, "AGENTFLOW_PI_PATH="+path)
+	}
+	if path, err := paths.ResolveAbsolute(opts.opencodePath); err != nil {
+		return nil, err
+	} else if path != "" {
+		env = append(env, "AGENTFLOW_OPENCODE_PATH="+path)
 	}
 	if path, err := paths.ResolveAbsolute(opts.fakeProviderPath); err != nil {
 		return nil, err
@@ -1035,6 +1044,10 @@ func runWorkflowViaDaemon(cmd *cobra.Command, workflowRef string, opts *options)
 	if err != nil {
 		return err
 	}
+	opencodePath, err := paths.ResolveAbsolute(opts.opencodePath)
+	if err != nil {
+		return err
+	}
 	fakeProviderPath, err := paths.ResolveAbsolute(opts.fakeProviderPath)
 	if err != nil {
 		return err
@@ -1052,6 +1065,7 @@ func runWorkflowViaDaemon(cmd *cobra.Command, workflowRef string, opts *options)
 		CodexPath:              codexPath,
 		ClaudePath:             claudePath,
 		PiPath:                 piPath,
+		OpencodePath:           opencodePath,
 		FakeProviderPath:       fakeProviderPath,
 		LogFormat:              opts.logFormat,
 		EventsJSONL:            eventsJSONL,
