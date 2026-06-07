@@ -12,7 +12,9 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/diasYuri/agentflow/internal/agentv2"
 	"github.com/diasYuri/agentflow/internal/core/ports"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
 )
@@ -48,6 +50,13 @@ type rpcSession struct {
 	reader            *bufio.Reader
 	rawEvents         []ports.AgentEvent
 	captureRawEvents  bool
+	sink              agentv2.Sink
+	provider          string
+	runID             string
+	nodeID            string
+	instanceID        string
+	attempt           int
+	sessionID         string
 	lastAssistantText string
 	lastAgentError    string
 }
@@ -303,7 +312,7 @@ func readJSONLRecord(reader *bufio.Reader, limit int) ([]byte, error) {
 }
 
 func (s *rpcSession) processEvent(msg *rpcMessage, raw []byte) error {
-	if s.captureRawEvents {
+	if s.captureRawEvents || s.sink != nil {
 		var data map[string]any
 		if err := json.Unmarshal(raw, &data); err == nil {
 			s.rawEvents = append(s.rawEvents, ports.AgentEvent{
@@ -322,7 +331,63 @@ func (s *rpcSession) processEvent(msg *rpcMessage, raw []byte) error {
 	if errMsg := extractAgentError(msg); errMsg != "" {
 		s.lastAgentError = errMsg
 	}
+	if sid := extractSessionID(msg); sid != "" {
+		s.sessionID = sid
+	}
+	if s.sink != nil {
+		s.emitV2Event(msg, raw)
+	}
 	return nil
+}
+
+func (s *rpcSession) emitV2Event(msg *rpcMessage, raw []byte) {
+	if s.sink == nil {
+		return
+	}
+	ev := agentv2.Event{
+		Time:       time.Now().UTC(),
+		Kind:       agentv2.KindTurnDelta,
+		SessionID:  s.sessionID,
+		Provider:   s.provider,
+		RunID:      s.runID,
+		NodeID:     s.nodeID,
+		InstanceID: s.instanceID,
+		Attempt:    s.attempt,
+		Text:       extractAssistantText(msg),
+		Message:    extractAgentError(msg),
+	}
+	if len(raw) > 0 {
+		var data map[string]any
+		if err := json.Unmarshal(raw, &data); err == nil {
+			ev.Raw = data
+		}
+	}
+	switch msg.Type {
+	case "agent_start":
+		ev.Kind = agentv2.KindSessionStarted
+		if ev.SessionID == "" {
+			ev.SessionID = extractSessionID(msg)
+		}
+	case "message_update":
+		ev.Kind = agentv2.KindTurnDelta
+		if ev.Text == "" {
+			if delta := stringFieldFromRaw(raw, "delta"); delta != "" {
+				ev.Text = delta
+			} else if text := stringFieldFromRaw(raw, "text"); text != "" {
+				ev.Text = text
+			}
+		}
+	case "agent_end":
+		if s.lastAgentError != "" {
+			ev.Kind = agentv2.KindTurnFailed
+			ev.Message = s.lastAgentError
+			ev.Retryable = agentv2.IsRetryable(errors.New(s.lastAgentError))
+		} else {
+			ev.Kind = agentv2.KindTurnCompleted
+			ev.Text = s.lastAssistantText
+		}
+	}
+	_ = s.sink.Emit(context.Background(), ev)
 }
 
 func validateStructuredOutput(text string, schema map[string]any) (any, error) {
@@ -515,6 +580,60 @@ func contentText(raw json.RawMessage) string {
 	}
 	if err := json.Unmarshal(raw, &textOnly); err == nil {
 		return textOnly.Text
+	}
+	return ""
+}
+
+func extractSessionID(msg *rpcMessage) string {
+	if msg == nil {
+		return ""
+	}
+	if sid := extractSessionIDFromRaw(msg.Data); sid != "" {
+		return sid
+	}
+	if sid := extractSessionIDFromRaw(msg.Message); sid != "" {
+		return sid
+	}
+	if sid := extractSessionIDFromRaw(msg.Messages); sid != "" {
+		return sid
+	}
+	return ""
+}
+
+func extractSessionIDFromRaw(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err == nil {
+		for _, key := range []string{"session_id", "sessionId", "sessionID"} {
+			if value, ok := data[key].(string); ok && strings.TrimSpace(value) != "" {
+				return value
+			}
+		}
+		if nested, ok := data["session"].(map[string]any); ok {
+			for _, key := range []string{"id", "session_id", "sessionId", "sessionID"} {
+				if value, ok := nested[key].(string); ok && strings.TrimSpace(value) != "" {
+					return value
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func stringFieldFromRaw(raw []byte, keys ...string) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return ""
+	}
+	for _, key := range keys {
+		if value, ok := data[key].(string); ok {
+			return value
+		}
 	}
 	return ""
 }
