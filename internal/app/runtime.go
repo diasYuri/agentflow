@@ -97,11 +97,11 @@ func NewRunWorkflowUseCase(opts RuntimeOptions) (*runworkflow.RunWorkflowUseCase
 	}
 	providers := agentProviders(opts)
 	if opts.FakeProviderPath != "" {
-		if _, ok := providers["fake"]; !ok {
-			if fakeProv, err := fakeagent.NewFromPath(opts.FakeProviderPath); err == nil {
-				providers["fake"] = fakeProv
-			}
+		fakeProv, err := fakeagent.NewFromPath(opts.FakeProviderPath)
+		if err != nil {
+			return nil, err
 		}
+		providers["fake"] = fakeProv
 	}
 	registry := ports.NewStaticAgentProviderRegistry(providers)
 	worktreeRegistry := ports.NewStaticWorktreeProviderRegistry(map[string]ports.WorktreeProvider{

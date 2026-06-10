@@ -13,11 +13,45 @@ import (
 )
 
 func TestDoctorCommandOutputsGroups(t *testing.T) {
-	cmd := NewRootCommand()
+	cmd := newDoctorCommandWithDeps(doctorDeps{
+		findAgentflowd: func() (string, error) {
+			return "/usr/bin/agentflowd", nil
+		},
+		daemonStatus: func(context.Context) (daemon.DaemonStatus, error) {
+			return daemon.DaemonStatus{Running: true, PID: 123, Socket: "/tmp/agentflowd.sock"}, nil
+		},
+		userHomeDir: func() (string, error) {
+			return "/home/test", nil
+		},
+		stat: func(string) (os.FileInfo, error) {
+			return nil, errors.New("not exists")
+		},
+		mkdirAll: func(string, os.FileMode) error {
+			return nil
+		},
+		writeFile: func(string, []byte, os.FileMode) error {
+			return nil
+		},
+		remove: func(string) error {
+			return nil
+		},
+		getenv: func(string) string {
+			return ""
+		},
+		lookPath: func(name string) (string, error) {
+			return "/usr/bin/" + name, nil
+		},
+		workflowFiles: func(string) ([]string, error) {
+			return []string{"/home/test/.agentflow/workflows/demo.yaml"}, nil
+		},
+		validateWorkflow: func(context.Context, string) error {
+			return nil
+		},
+	})
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"doctor"})
+	cmd.SetArgs([]string{})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -30,11 +64,45 @@ func TestDoctorCommandOutputsGroups(t *testing.T) {
 }
 
 func TestDoctorCommandJSON(t *testing.T) {
-	cmd := NewRootCommand()
+	cmd := newDoctorCommandWithDeps(doctorDeps{
+		findAgentflowd: func() (string, error) {
+			return "/usr/bin/agentflowd", nil
+		},
+		daemonStatus: func(context.Context) (daemon.DaemonStatus, error) {
+			return daemon.DaemonStatus{Running: true, PID: 123, Socket: "/tmp/agentflowd.sock"}, nil
+		},
+		userHomeDir: func() (string, error) {
+			return "/home/test", nil
+		},
+		stat: func(string) (os.FileInfo, error) {
+			return nil, errors.New("not exists")
+		},
+		mkdirAll: func(string, os.FileMode) error {
+			return nil
+		},
+		writeFile: func(string, []byte, os.FileMode) error {
+			return nil
+		},
+		remove: func(string) error {
+			return nil
+		},
+		getenv: func(string) string {
+			return ""
+		},
+		lookPath: func(name string) (string, error) {
+			return "/usr/bin/" + name, nil
+		},
+		workflowFiles: func(string) ([]string, error) {
+			return []string{"/home/test/.agentflow/workflows/demo.yaml"}, nil
+		},
+		validateWorkflow: func(context.Context, string) error {
+			return nil
+		},
+	})
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"doctor", "--json"})
+	cmd.SetArgs([]string{"--json"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

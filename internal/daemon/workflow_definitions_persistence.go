@@ -1,0 +1,123 @@
+package daemon
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/diasYuri/agentflow/internal/core/workflow"
+)
+
+func (s *WorkflowDefinitionService) lookupRecord(ctx context.Context, ref string) (WorkflowDefinitionRecord, error) {
+	if s == nil || s.store == nil {
+		return WorkflowDefinitionRecord{}, fmt.Errorf("workflow definition store is not configured")
+	}
+	name := strings.TrimSpace(ref)
+	if name == "" {
+		return WorkflowDefinitionRecord{}, fmt.Errorf("workflow definition ref is required")
+	}
+	if record, err := s.store.GetWorkflowDefinition(ctx, name); err == nil {
+		return record, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return WorkflowDefinitionRecord{}, err
+	}
+	record, err := s.store.GetWorkflowDefinitionByName(ctx, name)
+	if err != nil {
+		return WorkflowDefinitionRecord{}, err
+	}
+	return record, nil
+}
+
+func (s *WorkflowDefinitionService) getRecordByID(ctx context.Context, id string) (WorkflowDefinitionRecord, error) {
+	if s == nil || s.store == nil {
+		return WorkflowDefinitionRecord{}, fmt.Errorf("workflow definition store is not configured")
+	}
+	record, err := s.store.GetWorkflowDefinition(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return WorkflowDefinitionRecord{}, err
+	}
+	return record, nil
+}
+
+func (s *WorkflowDefinitionService) definitionFromRecord(record WorkflowDefinitionRecord) (WorkflowDefinition, error) {
+	var spec workflow.WorkflowSpec
+	if err := json.Unmarshal([]byte(record.SpecJSON), &spec); err != nil {
+		return WorkflowDefinition{}, fmt.Errorf("unmarshal workflow definition %q: %w", record.ID, err)
+	}
+	return workflowDefinitionFromSpec(record.ID, record.Name, spec, record.CreatedAt, record.UpdatedAt)
+}
+
+func (s *WorkflowDefinitionService) summaryFromRecord(record WorkflowDefinitionRecord) (WorkflowDefinitionSummary, error) {
+	var spec workflow.WorkflowSpec
+	if err := json.Unmarshal([]byte(record.SpecJSON), &spec); err != nil {
+		return WorkflowDefinitionSummary{}, fmt.Errorf("unmarshal workflow definition %q: %w", record.ID, err)
+	}
+	return WorkflowDefinitionSummary{
+		ID:          record.ID,
+		Name:        record.Name,
+		Version:     spec.Version,
+		Description: spec.Description,
+		CreatedAt:   record.CreatedAt,
+		UpdatedAt:   record.UpdatedAt,
+	}, nil
+}
+
+func insertWorkflowDefinitionTx(ctx context.Context, tx *sql.Tx, record WorkflowDefinitionRecord) error {
+	_, err := tx.ExecContext(ctx, `
+INSERT INTO workflow_definitions (id, name, spec_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?)`,
+		record.ID,
+		record.Name,
+		record.SpecJSON,
+		record.CreatedAt.UTC().Format(time.RFC3339Nano),
+		record.UpdatedAt.UTC().Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return translateWorkflowDefinitionDBError(err)
+	}
+	return nil
+}
+
+func updateWorkflowDefinitionTx(ctx context.Context, tx *sql.Tx, record WorkflowDefinitionRecord) error {
+	_, err := tx.ExecContext(ctx, `
+UPDATE workflow_definitions
+SET name = ?, spec_json = ?, updated_at = ?
+WHERE id = ?`,
+		record.Name,
+		record.SpecJSON,
+		record.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		record.ID,
+	)
+	if err != nil {
+		return translateWorkflowDefinitionDBError(err)
+	}
+	return nil
+}
+
+func deleteWorkflowDefinitionTx(ctx context.Context, tx *sql.Tx, id string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM workflow_definitions WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func translateWorkflowDefinitionDBError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if isSQLiteUniqueConstraint(err) {
+		return fmt.Errorf("%w: %v", ErrWorkflowDefinitionConflict, err)
+	}
+	return err
+}
+
+func isSQLiteUniqueConstraint(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique constraint failed") || strings.Contains(msg, "constraint failed")
+}

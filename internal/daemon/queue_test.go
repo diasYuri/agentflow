@@ -14,7 +14,7 @@ import (
 
 func testTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/Users/yuri/git/diasYuri/agentflow/.tmp", "queue-test-")
+	dir, err := os.MkdirTemp("/private/tmp", "queue-test-")
 	if err != nil {
 		t.Fatal(err)
 	}

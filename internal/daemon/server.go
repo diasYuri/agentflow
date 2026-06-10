@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -28,11 +27,15 @@ type Server struct {
 	logger    *slog.Logger
 }
 
-func NewServer(cfg Config, manager *Manager, startedAt time.Time, stop context.CancelFunc, logger *slog.Logger, health *coreports.MultiProviderHealth) *Server {
+func NewServer(cfg Config, manager *Manager, startedAt time.Time, stop context.CancelFunc, logger *slog.Logger, health ...*coreports.MultiProviderHealth) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{cfg: cfg, manager: manager, health: health, startedAt: startedAt, stop: stop, logger: logger}
+	var resolvedHealth *coreports.MultiProviderHealth
+	if len(health) > 0 {
+		resolvedHealth = health[0]
+	}
+	return &Server{cfg: cfg, manager: manager, health: resolvedHealth, startedAt: startedAt, stop: stop, logger: logger}
 }
 
 func (s *Server) Serve(ctx context.Context) error {
@@ -221,191 +224,6 @@ func (s *Server) handleWorkflowDefinition(w http.ResponseWriter, r *http.Request
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
-}
-
-func (s *Server) handleWorkflow(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/v1/workflows/")
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		writeError(w, http.StatusNotFound, "workflow run not found")
-		return
-	}
-	runID := parts[0]
-	if len(parts) == 1 && r.Method == http.MethodGet {
-		run, ok := s.manager.WorkflowStatus(runID)
-		if !ok {
-			writeError(w, http.StatusNotFound, "workflow run not found")
-			return
-		}
-		writeJSON(w, http.StatusOK, RunWorkflowResponse{Run: run})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "logs" && r.Method == http.MethodGet {
-		lines, err := s.manager.WorkflowLogs(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, LogsResponse{RunID: runID, Lines: lines})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "events" && r.Method == http.MethodGet {
-		cursor, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		if limit <= 0 {
-			limit = defaultEventLimit
-		}
-		if limit > maxEventLimit {
-			limit = maxEventLimit
-		}
-		if cursor < 0 {
-			cursor = 0
-		}
-		resp, err := s.manager.WorkflowEvents(runID, cursor, limit)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "cancel" && r.Method == http.MethodPost {
-		run, err := s.manager.CancelWorkflow(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, CancelWorkflowResponse{Run: run})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "pause" && r.Method == http.MethodPost {
-		run, err := s.manager.PauseWorkflow(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, PauseWorkflowResponse{Run: run})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "resume" && r.Method == http.MethodPost {
-		run, err := s.manager.ResumeWorkflow(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, ResumeWorkflowResponse{Run: run})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "approve" && r.Method == http.MethodPost {
-		run, err := s.manager.ApproveWorkflow(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, ApproveWorkflowResponse{Run: run})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "reject" && r.Method == http.MethodPost {
-		reason := strings.TrimSpace(r.URL.Query().Get("reason"))
-		run, err := s.manager.RejectWorkflow(runID, reason)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, RejectWorkflowResponse{Run: run})
-		return
-	}
-	if len(parts) == 2 && parts[1] == "artifacts" && r.Method == http.MethodGet {
-		resp, err := s.manager.WorkflowArtifacts(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "artifact-path" && r.Method == http.MethodGet {
-		artifactID := r.URL.Query().Get("artifact_id")
-		if artifactID == "" {
-			writeError(w, http.StatusBadRequest, "artifact_id is required")
-			return
-		}
-		p, err := s.manager.WorkflowArtifactPath(runID, artifactID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"run_id": runID, "artifact_id": artifactID, "path": p})
-		return
-	}
-	if len(parts) >= 3 && parts[1] == "artifacts" && r.Method == http.MethodGet {
-		artifactID := strings.Join(parts[2:], "/")
-		resp, err := s.manager.WorkflowArtifact(runID, artifactID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "nodes" && r.Method == http.MethodGet {
-		resp, err := s.manager.WorkflowNodes(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	if len(parts) >= 3 && parts[1] == "nodes" && r.Method == http.MethodGet {
-		nodeID := strings.Join(parts[2:], "/")
-		resp, err := s.manager.WorkflowNode(runID, nodeID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "plan" && r.Method == http.MethodGet {
-		resp, err := s.manager.WorkflowPlan(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "summary" && r.Method == http.MethodGet {
-		resp, err := s.manager.WorkflowSummary(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "timeline" && r.Method == http.MethodGet {
-		cursor, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		resp, err := s.manager.WorkflowTimeline(runID, cursor, limit)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "inspect" && r.Method == http.MethodGet {
-		resp, err := s.manager.WorkflowInspect(runID)
-		if err != nil {
-			writeError(w, statusForError(err), err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-		return
-	}
-	writeError(w, http.StatusNotFound, "endpoint not found")
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

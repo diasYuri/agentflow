@@ -318,6 +318,8 @@ func TestTrunc(t *testing.T) {
 	if trunc("hello", 0) != "" {
 		t.Fatal("expected empty for max 0")
 	}
+	// The final return in trunc is defensive and unreachable in practice: if the
+	// loop finishes without returning, the string already fits within max.
 }
 
 func TestSelectByIndex(t *testing.T) {

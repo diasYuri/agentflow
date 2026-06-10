@@ -105,9 +105,15 @@ func TestResolveAbsolute_alreadyAbsolute(t *testing.T) {
 
 func TestResolveAbsolute_relative(t *testing.T) {
 	dir := t.TempDir()
+	oldwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldwd) })
 	if err := os.Chdir(dir); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PWD", dir)
 	got, err := ResolveAbsolute("sub")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

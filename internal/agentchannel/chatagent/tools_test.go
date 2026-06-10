@@ -35,6 +35,10 @@ type fakeRuns struct {
 	runReq         daemon.RunWorkflowRequest
 	runResp        daemon.RunWorkflowResponse
 	runErr         error
+	listErr        error
+	inspectErr     error
+	timelineErr    error
+	nodesErr       error
 	listResp       daemon.ListWorkflowsResponse
 	inspectResp    daemon.WorkflowInspectResponse
 	timelineResp   daemon.WorkflowTimelineResponse
@@ -42,6 +46,9 @@ type fakeRuns struct {
 	summaryResp    daemon.WorkflowSummaryResponse
 	summaryErr     error
 	artifactsResp  daemon.WorkflowArtifactsResponse
+	artifactsErr   error
+	statusErr      error
+	timelineLimit  int
 	recordedRunIDs []string
 }
 
@@ -51,25 +58,41 @@ func (f *fakeRuns) RunWorkflow(_ context.Context, req daemon.RunWorkflowRequest)
 }
 
 func (f *fakeRuns) ListWorkflows(_ context.Context) (daemon.ListWorkflowsResponse, error) {
+	if f.listErr != nil {
+		return daemon.ListWorkflowsResponse{}, f.listErr
+	}
 	return f.listResp, nil
 }
 
 func (f *fakeRuns) WorkflowStatus(_ context.Context, runID string) (daemon.RunWorkflowResponse, error) {
 	f.recordedRunIDs = append(f.recordedRunIDs, runID)
+	if f.statusErr != nil {
+		return daemon.RunWorkflowResponse{}, f.statusErr
+	}
 	return f.runResp, nil
 }
 
 func (f *fakeRuns) WorkflowInspect(_ context.Context, runID string) (daemon.WorkflowInspectResponse, error) {
 	f.recordedRunIDs = append(f.recordedRunIDs, runID)
+	if f.inspectErr != nil {
+		return daemon.WorkflowInspectResponse{}, f.inspectErr
+	}
 	return f.inspectResp, nil
 }
 
-func (f *fakeRuns) WorkflowTimeline(_ context.Context, runID string, _ int, _ int) (daemon.WorkflowTimelineResponse, error) {
+func (f *fakeRuns) WorkflowTimeline(_ context.Context, runID string, _ int, limit int) (daemon.WorkflowTimelineResponse, error) {
 	f.recordedRunIDs = append(f.recordedRunIDs, runID)
+	f.timelineLimit = limit
+	if f.timelineErr != nil {
+		return daemon.WorkflowTimelineResponse{}, f.timelineErr
+	}
 	return f.timelineResp, nil
 }
 
 func (f *fakeRuns) WorkflowNodes(_ context.Context, runID string) (daemon.WorkflowNodesResponse, error) {
+	if f.nodesErr != nil {
+		return daemon.WorkflowNodesResponse{}, f.nodesErr
+	}
 	return f.nodesResp, nil
 }
 
@@ -81,6 +104,9 @@ func (f *fakeRuns) WorkflowSummary(_ context.Context, runID string) (daemon.Work
 }
 
 func (f *fakeRuns) WorkflowArtifacts(_ context.Context, runID string) (daemon.WorkflowArtifactsResponse, error) {
+	if f.artifactsErr != nil {
+		return daemon.WorkflowArtifactsResponse{}, f.artifactsErr
+	}
 	return f.artifactsResp, nil
 }
 
@@ -187,10 +213,14 @@ type recordedCall struct {
 }
 
 type fakeRecorder struct {
-	calls []recordedCall
+	calls    []recordedCall
+	startErr error
 }
 
 func (f *fakeRecorder) Start(_ context.Context, name string, _ any) (string, error) {
+	if f.startErr != nil {
+		return "", f.startErr
+	}
 	id := "tc-" + name
 	f.calls = append(f.calls, recordedCall{name: name, status: ToolCallRunning})
 	return id, nil

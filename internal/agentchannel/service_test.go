@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/diasYuri/agentflow/internal/agentchannel"
@@ -223,6 +224,75 @@ func TestSubmitUserMessageWithoutProjectsReportsUnavailable(t *testing.T) {
 	}
 	if got := messages[len(messages)-1].Content; got != "Nenhum project cadastrado. Cadastre um project antes de continuar esta conversa." {
 		t.Fatalf("reply=%q", got)
+	}
+}
+
+func TestResolveConversationAndSubmitUserMessagePreserveConversationFields(t *testing.T) {
+	ctx := context.Background()
+	project := app.Project{Name: "demo", Path: "/p"}
+	projects := stubProjects{byName: map[string]app.Project{"demo": project}}
+	svc, sessions := openChannelService(t, projects, nil)
+	conversation := agentchannel.ConversationInput{
+		ProjectName:         "demo",
+		Title:               "thread title",
+		Provider:            "slack",
+		Model:               "gpt-4",
+		Source:              "slack",
+		ExternalKey:         "slack:T1:C1:thread",
+		ExternalWorkspaceID: "T1",
+		ExternalChannelID:   "C1",
+		ExternalThreadID:    "thread",
+		ExternalUserID:      "U1",
+		Metadata:            map[string]any{"conversation": "metadata"},
+	}
+	messageMetadata := map[string]any{"topic": "ops", "priority": "high"}
+
+	result, err := svc.SubmitUserMessage(ctx, agentchannel.UserMessageInput{
+		Conversation:  conversation,
+		Content:       "hello",
+		CorrelationID: "corr-1",
+		Metadata:      messageMetadata,
+		Async:         true,
+	})
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if result.Session.ID == "" {
+		t.Fatal("expected session id")
+	}
+	if result.Session.ProjectName != "demo" || result.Session.ProjectPath != project.Path || result.Session.Title != conversation.Title {
+		t.Fatalf("unexpected session fields: %+v", result.Session)
+	}
+	if result.Session.Provider != conversation.Provider || result.Session.Model != conversation.Model || result.Session.Source != conversation.Source {
+		t.Fatalf("unexpected session transport fields: %+v", result.Session)
+	}
+	if result.Session.ExternalKey != conversation.ExternalKey || result.Session.ExternalWorkspaceID != conversation.ExternalWorkspaceID || result.Session.ExternalChannelID != conversation.ExternalChannelID || result.Session.ExternalThreadID != conversation.ExternalThreadID || result.Session.ExternalUserID != conversation.ExternalUserID {
+		t.Fatalf("unexpected external identifiers: %+v", result.Session)
+	}
+	if !reflect.DeepEqual(result.Session.Metadata, conversation.Metadata) {
+		t.Fatalf("unexpected session metadata: %+v", result.Session.Metadata)
+	}
+	if result.Message.CorrelationID != "corr-1" || !reflect.DeepEqual(result.Message.Metadata, messageMetadata) || result.Message.Content != "hello" {
+		t.Fatalf("unexpected stored message: %+v", result.Message)
+	}
+
+	messages, err := sessions.ListMessages(ctx, result.Session.ID, 0)
+	if err != nil {
+		t.Fatalf("list messages: %v", err)
+	}
+	if len(messages) != 1 {
+		t.Fatalf("expected one stored user message, got %+v", messages)
+	}
+	if messages[0].CorrelationID != "corr-1" || !reflect.DeepEqual(messages[0].Metadata, messageMetadata) || messages[0].Content != "hello" {
+		t.Fatalf("unexpected persisted user message: %+v", messages[0])
+	}
+
+	resolved, err := svc.ResolveConversation(ctx, conversation)
+	if err != nil {
+		t.Fatalf("resolve conversation: %v", err)
+	}
+	if resolved.ID != result.Session.ID {
+		t.Fatalf("expected external key reuse, got %s and %s", resolved.ID, result.Session.ID)
 	}
 }
 

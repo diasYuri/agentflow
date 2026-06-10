@@ -100,6 +100,33 @@ func piHandleErrorResult(handle ports.ProviderHandle, stderr *safeBuffer, err er
 	return ports.AgentResult{}, handle, pe
 }
 
+func finishWithError(ctx context.Context, cmd *exec.Cmd, waited *bool, stderr string, label string, err error) error {
+	if waited != nil {
+		*waited = true
+	}
+	_, ctxErr := waitForProcess(ctx, cmd)
+	if ctxErr != nil {
+		return ctxErr
+	}
+	return fmt.Errorf("%s: %w: stderr=%q", label, err, truncateOutput(stderr))
+}
+
+func waitForProcess(ctx context.Context, cmd *exec.Cmd) (error, error) {
+	if cmd == nil {
+		return nil, nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Wait()
+	}()
+	select {
+	case err := <-done:
+		return err, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // RunWithHandle is the canonical pi entry point. It owns the subprocess
 // lifecycle: starts the process, returns a live handle to the caller,
 // drives the RPC session, then waits for the subprocess to exit
@@ -128,7 +155,11 @@ func (p *Provider) RunWithHandle(ctx context.Context, req ports.AgentRequest) (p
 	}
 
 	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
+	waitErrCh := make(chan error, 1)
+	go func() {
+		waitErrCh <- cmd.Wait()
+		close(done)
+	}()
 	handle := &processHandle{cmd: cmd, startedAt: time.Now(), stderr: stderr, done: done}
 	ports.NotifyLaunch(ctx, handle)
 
@@ -206,6 +237,11 @@ func (p *Provider) RunWithHandle(ctx context.Context, req ports.AgentRequest) (p
 
 	select {
 	case <-done:
+		waitErr := <-waitErrCh
+		if waitErr != nil {
+			pe := fmt.Errorf("run pi: %w: stderr=%q", waitErr, truncateOutput(stderr.String()))
+			return result, handle, pe
+		}
 	case <-ctx.Done():
 		_ = killAndReap(cmd, done)
 		return result, handle, ports.NewProviderError(ports.ProviderErrorCancelled, "pi", ctx.Err())

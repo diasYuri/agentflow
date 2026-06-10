@@ -6,17 +6,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
 )
 
 func TestIsWorkflowPathReturnsFalseForBareYamlFilename(t *testing.T) {
 	// A bare filename without path separator or existing file is not a workflow path
-	if IsWorkflowPath("nonexistent-workflow.yaml") {
+	if paths.IsWorkflowPath("nonexistent-workflow.yaml") {
 		t.Error("expected non-existent bare yaml filename to not be a workflow path")
 	}
 }
 
 func TestIsWorkflowPathReturnsTrueForAbsolutePath(t *testing.T) {
-	if !IsWorkflowPath("/tmp/workflow.yaml") {
+	if !paths.IsWorkflowPath("/tmp/workflow.yaml") {
 		t.Error("expected absolute path to be a workflow path")
 	}
 }
@@ -27,13 +29,13 @@ func TestIsWorkflowPathReturnsTrueForExistingFile(t *testing.T) {
 	if err := os.WriteFile(f, []byte(""), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !IsWorkflowPath(f) {
+	if !paths.IsWorkflowPath(f) {
 		t.Error("expected existing file to be a workflow path")
 	}
 }
 
 func TestIsWorkflowPathReturnsFalseForNameWithoutExtension(t *testing.T) {
-	if IsWorkflowPath("build") {
+	if paths.IsWorkflowPath("build") {
 		t.Error("expected name without extension to not be a workflow path")
 	}
 }

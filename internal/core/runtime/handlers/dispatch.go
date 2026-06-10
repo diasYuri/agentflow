@@ -209,6 +209,19 @@ func dispatchAgentNode(ctx context.Context, e *Executor, state *ExecutionState, 
 	}
 	state.incrementAgentCalls(node.ID)
 	sandbox := effectiveAgentSandbox(node)
+	req := coreports.AgentRequest{
+		RunID: state.runID, NodeID: node.ID, InstanceID: instanceID, Attempt: attempt, Provider: providerName,
+		Model: node.Model, System: node.System, Prompt: prompt, WorkingDir: resolvePath(state.baseWorkingDir, effectiveWorkingDir(state.plan.Workflow, node)),
+		Env: node.Env, OutputSchema: node.OutputSchema, Sandbox: sandbox,
+	}
+	providerWithHandle, ok := provider.(coreports.AgentProviderWithHandle)
+	if !ok {
+		result, err := provider.Run(ctx, req)
+		if err != nil {
+			return dispatchOutput{}, corerun.NodeFailed, err
+		}
+		return finishAgentDispatch(ctx, e, state, node, instanceID, providerName, result)
+	}
 	resilience := coreworkflow.EffectiveResilience(node)
 	supervisor := NewSupervisor(SupervisorConfig{
 		NodeID:     node.ID,
@@ -227,11 +240,7 @@ func dispatchAgentNode(ctx context.Context, e *Executor, state *ExecutionState, 
 			OnProviderSuccess: state.providerSuccessCallback(),
 		},
 	})
-	out := supervisor.RunOnce(ctx, provider, coreports.AgentRequest{
-		RunID: state.runID, NodeID: node.ID, InstanceID: instanceID, Attempt: attempt, Provider: providerName,
-		Model: node.Model, System: node.System, Prompt: prompt, WorkingDir: resolvePath(state.baseWorkingDir, effectiveWorkingDir(state.plan.Workflow, node)),
-		Env: node.Env, OutputSchema: node.OutputSchema, Sandbox: sandbox,
-	})
+	out := supervisor.RunOnce(ctx, providerWithHandle, req)
 	if out.PauseRequested {
 		state.requestPauseOnUnhealthy(node.ID)
 		return dispatchOutput{}, corerun.NodeFailed, fmt.Errorf("provider %q: %w", providerName, errRunPausedOnUnhealthyProvider)
@@ -242,7 +251,10 @@ func dispatchAgentNode(ctx context.Context, e *Executor, state *ExecutionState, 
 		}
 		return dispatchOutput{}, corerun.NodeFailed, out.Err
 	}
-	result := out.Result
+	return finishAgentDispatch(ctx, e, state, node, instanceID, providerName, out.Result)
+}
+
+func finishAgentDispatch(ctx context.Context, e *Executor, state *ExecutionState, node coreworkflow.NodeSpec, instanceID string, providerName string, result coreports.AgentResult) (dispatchOutput, corerun.NodeStatus, error) {
 	var costUSD float64
 	if result.Metadata != nil {
 		if c, ok := result.Metadata["claude_cost_usd"].(float64); ok {

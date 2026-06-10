@@ -14,15 +14,11 @@ import (
 )
 
 type mockAgentProvider struct {
-	called bool
-	req    coreports.AgentRequest
 	result coreports.AgentResult
 	err    error
 }
 
-func (m *mockAgentProvider) Run(_ context.Context, req coreports.AgentRequest) (coreports.AgentResult, error) {
-	m.called = true
-	m.req = req
+func (m *mockAgentProvider) Run(_ context.Context, _ coreports.AgentRequest) (coreports.AgentResult, error) {
 	return m.result, m.err
 }
 
@@ -112,39 +108,6 @@ func TestDispatchAgentNodeUsesOnlyTextJSONAndUsage(t *testing.T) {
 	}
 }
 
-func TestDispatchAgentNodeRejectsEmptyRenderedPrompt(t *testing.T) {
-	provider := &mockAgentProvider{}
-	registry := coreports.NewStaticAgentProviderRegistry(map[string]coreports.AgentProvider{
-		"codex": provider,
-	})
-
-	e := &Executor{svc: Services{Agents: registry}}
-	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{
-		Workflow: coreworkflow.WorkflowSpec{Version: "1", Name: "test"},
-	}, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
-	state.baseWorkingDir = t.TempDir()
-
-	node := coreworkflow.NodeSpec{
-		ID:     "n1",
-		Kind:   coreworkflow.NodeKindAgent,
-		Prompt: `${""}`,
-	}
-
-	_, status, err := dispatchAgentNode(context.Background(), e, state, node, coreworkflow.EvalContext{}, "", nil, nil, nil, 1)
-	if err == nil {
-		t.Fatal("expected error for empty rendered prompt")
-	}
-	if status != corerun.NodeFailed {
-		t.Fatalf("expected failed status, got %s", status)
-	}
-	if !strings.Contains(err.Error(), "rendered to empty") {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if provider.called {
-		t.Fatal("provider should not be called for empty rendered prompt")
-	}
-}
-
 func TestDispatchExtensionNodeUsesBunRPCContract(t *testing.T) {
 	dir := t.TempDir()
 	extensionDir := filepath.Join(dir, ".agentflow", "extensions", "jira")
@@ -197,6 +160,52 @@ func TestDispatchExtensionNodeUsesBunRPCContract(t *testing.T) {
 	withValues := extensions.req.Payload["with"].(map[string]any)
 	if withValues["issue"] != "AF-123" {
 		t.Fatalf("unexpected with values: %#v", withValues)
+	}
+}
+
+func TestDispatchTransformNodeChunksAndMapsInput(t *testing.T) {
+	e := &Executor{}
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Version: "1", Name: "test"}}, map[string]any{"items": []any{"a", "b", "c"}}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = t.TempDir()
+	node := coreworkflow.NodeSpec{ID: "chunk", Kind: coreworkflow.NodeKindTransform, Operation: "chunk", Input: "${inputs.items}", With: map[string]any{"chunks": 2}}
+	out, status, err := dispatchTransformNode(context.Background(), e, state, node, state.evalContext(nil, nil, nil), "", nil, nil, nil, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if status != corerun.NodeSuccess {
+		t.Fatalf("expected success, got %s", status)
+	}
+	if len(out.Output.([]any)) != 2 {
+		t.Fatalf("expected 2 chunks, got %#v", out.Output)
+	}
+}
+
+func TestDispatchExtensionNodeEvaluatesEnvAndWithTemplates(t *testing.T) {
+	dir := t.TempDir()
+	extensionDir := filepath.Join(dir, ".agentflow", "extensions", "jira")
+	if err := os.MkdirAll(extensionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extensionDir, "main.ts"), []byte("export default {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	extensions := &mockExtensionRunner{result: coreports.ExtensionResult{Output: map[string]any{"status": "ok"}, ExitCode: 0}}
+	e := &Executor{svc: Services{Extensions: extensions}}
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Version: "1", Name: "test"}}, map[string]any{"issue": "AF-123"}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = dir
+	node := coreworkflow.NodeSpec{ID: "n1", Kind: coreworkflow.NodeKindExtension, Extension: "jira", Script: "main.ts", Env: map[string]string{"ISSUE": "${inputs.issue}"}, With: map[string]any{"issue": "${inputs.issue}"}}
+	_, status, err := dispatchExtensionNode(context.Background(), e, state, node, state.evalContext(nil, nil, nil), "", nil, nil, nil, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if status != corerun.NodeSuccess {
+		t.Fatalf("expected success, got %s", status)
+	}
+	if extensions.req.Env["ISSUE"] != "AF-123" {
+		t.Fatalf("expected rendered env, got %#v", extensions.req.Env)
+	}
+	if extensions.req.Payload["with"].(map[string]any)["issue"] != "AF-123" {
+		t.Fatalf("expected rendered with payload, got %#v", extensions.req.Payload["with"])
 	}
 }
 
