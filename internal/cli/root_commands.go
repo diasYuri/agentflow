@@ -12,6 +12,7 @@ func NewRootCommand() *cobra.Command {
 		newValidateCommand(opts),
 		newDryRunCommand(opts),
 		newRunCommand(opts),
+		newGoalCommand(opts),
 		newGraphCommand(opts),
 		newMigrateCommand(),
 		newProjectCommand(),

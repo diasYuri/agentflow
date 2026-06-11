@@ -44,6 +44,21 @@ type Options struct {
 	DryRun         bool
 	Pause          PauseSignaller
 	Tag            string
+	// Source identifies how the run was created (file-loaded vs
+	// goal-generated). Empty defaults to SourceWorkflow. Goal
+	// runs land under `<runRoot>/dynamic/<id>/`.
+	Source corerun.RunSource
+	// GoalText is the raw user-typed goal, only set when Source ==
+	// SourceGoal. Persisted on RunMetadata for audit / listing.
+	GoalText string
+	// RefinedGoal is the orchestrator's structured understanding of
+	// the goal, only set when Source == SourceGoal. Persisted on
+	// RunMetadata for inspection via `agentflow workflow inspect`.
+	RefinedGoal *corerun.RefinedSummary
+	// GeneratedWorkflowPath is the absolute path to the YAML
+	// file holding the generated workflow spec. Only set for
+	// SourceGoal runs.
+	GeneratedWorkflowPath string
 	// OnProviderDeath is invoked when the runtime detects that a
 	// provider subprocess has died (via the watchdog or a Hung
 	// call return). User-cancelled runs do NOT trigger this. The
@@ -76,14 +91,18 @@ type Result struct {
 }
 
 type ExecutionRequest struct {
-	RunID              string
-	ResumeRunID        string
-	WorkflowSourcePath string
-	Plan               coreworkflow.ExecutionPlan
-	Inputs             map[string]any
-	WorkingDir         string
-	Pause              PauseSignaller
-	Tag                string
+	RunID                string
+	ResumeRunID          string
+	WorkflowSourcePath   string
+	Plan                 coreworkflow.ExecutionPlan
+	Inputs               map[string]any
+	WorkingDir           string
+	Pause                PauseSignaller
+	Tag                  string
+	Source               corerun.RunSource
+	GoalText             string
+	RefinedGoal          *corerun.RefinedSummary
+	GeneratedWorkflowPath string
 }
 
 func ResolveInputs(spec coreworkflow.WorkflowSpec, provided map[string]any) (map[string]any, error) {

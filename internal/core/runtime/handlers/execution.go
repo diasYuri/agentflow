@@ -42,7 +42,15 @@ func (e *Executor) execute(ctx context.Context, req ExecutionRequest) (Result, e
 		return Result{}, err
 	}
 	handle, err := e.svc.Runs.CreateRun(ctx, corerun.RunMetadata{
-		RunID: runID, Workflow: req.Plan.Workflow.Name, WorkflowPath: req.WorkflowSourcePath, StartedAt: now, Tag: req.Tag,
+		RunID:                 runID,
+		Workflow:              req.Plan.Workflow.Name,
+		WorkflowPath:          req.WorkflowSourcePath,
+		StartedAt:             now,
+		Tag:                   req.Tag,
+		Source:                req.Source,
+		GoalText:              req.GoalText,
+		RefinedGoal:           req.RefinedGoal,
+		GeneratedWorkflowPath: req.GeneratedWorkflowPath,
 	})
 	if err != nil {
 		return Result{}, err

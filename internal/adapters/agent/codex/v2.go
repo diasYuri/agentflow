@@ -18,7 +18,7 @@ func (p *Provider) RunV2(ctx context.Context, req agentv2.Request, sink agentv2.
 	if sink == nil {
 		sink = agentv2.NoopSink{}
 	}
-	if strings.TrimSpace(req.Prompt) == "" {
+	if strings.TrimSpace(req.Prompt) == "" && strings.TrimSpace(req.ContinuePrompt) == "" {
 		return agentv2.Result{}, ports.NewProviderError(ports.ProviderErrorValidationFailed, "codex", fmt.Errorf("prompt is required"))
 	}
 

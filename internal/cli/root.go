@@ -26,6 +26,16 @@ type options struct {
 	interactive      bool
 	noColor          bool
 	tag              string
+
+	// Goal-specific options (used by the `agentflow goal` command).
+	goalOrchestrator      string
+	goalModel             string
+	goalMaxRefineRounds   int
+	goalMaxGenerateTries  int
+	goalYes               bool
+	goalSavePath          string
+	goalNonInteractive    bool
+	goalFile              string
 }
 
 type workflowRunClient interface {

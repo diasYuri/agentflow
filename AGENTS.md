@@ -4,16 +4,17 @@
 
 - `cmd/agentflow/` (CLI) and `cmd/agentflowd/` (background daemon) are the two binaries. `agentflow run` uses the daemon by default; `-it` runs in the foreground.
 - `internal/cli/` parses flags and dispatches commands (cobra).
-- `internal/app/` coordinates use cases; depends only on `internal/core` and `internal/ports`.
-- `internal/core/{workflow,runtime,run,ports}/` is the DSL model, planner, executor, and ports — must stay independent of `cli`, `daemon`, `adapters`, and any filesystem or process execution.
+- `internal/app/` coordinates use cases; depends only on `internal/core` and `internal/ports`. `internal/app/goal/` is the goal-driven orchestrator: refines a free-form goal, generates a workflow spec, validates it, and hands it off to the regular runtime.
+- `internal/core/{workflow,runtime,run,ports}/` is the DSL model, planner, executor, and ports — must stay independent of `cli`, `daemon`, `adapters`, and any filesystem or process execution. `core.RunSource` discriminates file-loaded (`workflow`) from goal-generated (`goal`) runs; goal runs persist under `<runRoot>/dynamic/<id>/`.
+- `internal/agentv2/` is the v2 streaming / session-aware provider interface. All agents (codex, claude, pi, opencode, fake) implement both v1 (`ports.AgentProvider.Run`) and v2 (`agentv2.Provider.RunV2`).
 - `internal/adapters/{yaml,agent,shell,worktree,events,extension,runrepo}/` wire the core to YAML, providers, Git, SQLite, Bun RPC, etc.
 - `internal/daemon/` persists runs (SQLite at `~/.agentflow/agentflowd.sqlite`) and exposes the Unix socket RPC.
 - `internal/tui/`, `internal/web/`, `internal/slack/`, `internal/agentchannel/`, `internal/workflowctl/`, `internal/runtime/` (schedule dispatch), and `internal/version/` are leaf surfaces.
-- `samples/workflows/` + `samples/inputs/` are the canonical fixtures for samples and tests.
+- `samples/workflows/` + `samples/inputs/` are the canonical fixtures for samples and tests. `samples/goals/` contains sample goal inputs for `agentflow goal`.
 - `test/e2e/` is the E2E suite; the harness builds both binaries once per package and uses `/tmp` for `HOME` on macOS (see Gotchas).
 - `web/` is a Vite + React frontend (bun-managed, biome for lint/format).
 - `Formula/agentflow.rb` is the Homebrew tap entry.
-- Local-only paths (not committed content, but generated during use): `.agentflow/runs/`, `.agentflow/{plans,specs,workflows}/`, `.pi-lens/`, `.playwright-mcp/`, `.tmp/`.
+- Local-only paths (not committed content, but generated during use): `.agentflow/runs/`, `.agentflow/runs/dynamic/` (goal runs), `.agentflow/{plans,specs,workflows}/`, `.pi-lens/`, `.playwright-mcp/`, `.tmp/`.
 
 ## Build, Test, Lint
 

@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	corerun "github.com/diasYuri/agentflow/internal/core/run"
 )
 
 func (s *SQLiteRunStore) LoadRuns(ctx context.Context) ([]WorkflowRun, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, workflow, run_dir, status, started_at, finished_at, error, current_step, completed_steps, pending_steps, total_steps, terminal_error, failure_reason, recent_events, paused_at, approval_at, pause_reason, approval_node_id, approval_message, resume_count, request_json, tag, priority, queued_at, resume_queued
+SELECT id, workflow, run_dir, status, started_at, finished_at, error, current_step, completed_steps, pending_steps, total_steps, terminal_error, failure_reason, recent_events, paused_at, approval_at, pause_reason, approval_node_id, approval_message, resume_count, request_json, tag, priority, queued_at, resume_queued, source
 FROM workflow_runs
 ORDER BY started_at DESC`)
 	if err != nil {
@@ -48,6 +50,7 @@ func scanWorkflowRunRow(row rowScanner) (WorkflowRun, error) {
 	var priority sql.NullInt64
 	var queuedAt sql.NullString
 	var resumeQueued sql.NullInt64
+	var source string
 	if err := row.Scan(
 		&run.ID, &run.Workflow, &run.RunDir, &run.Status,
 		&startedAt, &finishedAt, &runError,
@@ -55,9 +58,11 @@ func scanWorkflowRunRow(row rowScanner) (WorkflowRun, error) {
 		&totalSteps, &terminalError, &failureReason, &recentEvents,
 		&pausedAt, &approvalAt, &pauseReason, &approvalNodeID, &approvalMessage, &resumeCount, &requestJSON, &tag,
 		&priority, &queuedAt, &resumeQueued,
+		&source,
 	); err != nil {
 		return WorkflowRun{}, err
 	}
+	run.Source = corerun.RunSource(source).Normalize()
 	assignNullString(&run.Error, runError)
 	assignNullString(&run.CurrentStep, currentStep)
 	assignNullString(&run.TerminalError, terminalError)
@@ -109,9 +114,10 @@ func (s *SQLiteRunStore) UpsertRun(ctx context.Context, run WorkflowRun) error {
 			requestJSON = string(data)
 		}
 	}
+	source := string(run.Source.Normalize())
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO workflow_runs (id, workflow, run_dir, status, started_at, finished_at, error, current_step, completed_steps, pending_steps, total_steps, terminal_error, failure_reason, recent_events, paused_at, approval_at, pause_reason, approval_node_id, approval_message, resume_count, request_json, tag, priority, queued_at, resume_queued)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO workflow_runs (id, workflow, run_dir, status, started_at, finished_at, error, current_step, completed_steps, pending_steps, total_steps, terminal_error, failure_reason, recent_events, paused_at, approval_at, pause_reason, approval_node_id, approval_message, resume_count, request_json, tag, priority, queued_at, resume_queued, source)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	workflow = excluded.workflow,
 	run_dir = excluded.run_dir,
@@ -136,7 +142,8 @@ ON CONFLICT(id) DO UPDATE SET
 	tag = COALESCE(excluded.tag, workflow_runs.tag),
 	priority = excluded.priority,
 	queued_at = excluded.queued_at,
-	resume_queued = excluded.resume_queued`,
+	resume_queued = excluded.resume_queued,
+	source = excluded.source`,
 		run.ID,
 		run.Workflow,
 		run.RunDir,
@@ -162,6 +169,7 @@ ON CONFLICT(id) DO UPDATE SET
 		run.Priority,
 		formatSQLiteTimestamp(run.QueuedAt),
 		boolToSQLiteInt(run.ResumeQueued),
+		source,
 	)
 	return err
 }

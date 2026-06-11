@@ -73,6 +73,14 @@ type RunWorkflowRequest struct {
 	DryRun                bool           `json:"dry_run,omitempty"`
 	Tag                   string         `json:"tag,omitempty"`
 	Priority              int            `json:"priority,omitempty"`
+	// Source identifies how the run was created. Empty defaults to
+	// "workflow" (file-loaded). Set to "goal" by the
+	// `agentflow goal` orchestrator. Affects on-disk placement
+	// (`runs/dynamic/<id>/` for goal runs).
+	Source corerun.RunSource `json:"source,omitempty"`
+	// GoalText is the raw user-typed goal, only set when Source ==
+	// "goal". Persisted to the run metadata for audit / listing.
+	GoalText string `json:"goal_text,omitempty"`
 	// AllowUnhealthyProvider, when true, lets the run start even
 	// when a provider circuit is open. By default, an open
 	// circuit auto-pauses the run with reason
@@ -105,6 +113,11 @@ type WorkflowRun struct {
 	Priority        int                 `json:"priority,omitempty"`
 	QueuedAt        time.Time           `json:"queued_at,omitempty"`
 	ResumeQueued    bool                `json:"resume_queued,omitempty"`
+	// Source identifies how the run was created. Empty means
+	// "workflow" (file-loaded); "goal" marks runs produced by the
+	// `agentflow goal` orchestrator. Exposed via the API so clients
+	// can filter dynamic runs.
+	Source          corerun.RunSource   `json:"source,omitempty"`
 	Request         *RunWorkflowRequest `json:"-"`
 }
 
@@ -333,6 +346,8 @@ func runOptions(req RunWorkflowRequest, runID string) runworkflow.RunOptions {
 		WorkingDir:     req.WorkingDir,
 		DryRun:         req.DryRun,
 		Tag:            req.Tag,
+		Source:         req.Source,
+		GoalText:       req.GoalText,
 	}
 }
 
@@ -340,5 +355,10 @@ func resumeOptions(req RunWorkflowRequest, runID string) runworkflow.RunOptions 
 	return runworkflow.RunOptions{
 		ResumeRunID: runID,
 		WorkingDir:  req.WorkingDir,
+		// On resume we re-use the original request's Source. The
+		// goal orchestrator writes Source / GoalText on the
+		// persisted RunWorkflowRequest; the manager rehydrates
+		// them from the SQLite row when resuming, so the
+		// ExecutionRequest here only needs the bits that differ.
 	}
 }

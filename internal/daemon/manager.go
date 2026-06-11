@@ -135,18 +135,27 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 	if effectiveReq.RunRoot == "" {
 		effectiveReq.RunRoot = runRoot
 	}
+	source := req.Source.Normalize()
 	storedReq := effectiveReq
 	m.mu.Lock()
 	runID := m.newRunIDLocked(req.WorkflowRef, now)
+	// Source-based subdirectory routing. Goal runs live under
+	// `<runRoot>/dynamic/<id>/` so they never collide with file-
+	// loaded runs and can be backed up / cleaned up independently.
+	runDir := filepath.Join(runRoot, runID)
+	if sub := source.Subdir(); sub != "" {
+		runDir = filepath.Join(runRoot, sub, runID)
+	}
 	run := WorkflowRun{
 		ID:        runID,
 		Workflow:  req.WorkflowRef,
-		RunDir:    filepath.Join(runRoot, runID),
+		RunDir:    runDir,
 		Status:    corerun.RunQueued,
 		StartedAt: now,
 		Tag:       req.Tag,
 		Priority:  req.Priority,
 		QueuedAt:  now,
+		Source:    source,
 		Request:   &storedReq,
 	}
 	providers := m.providersUsedByWorkflow(context.Background(), req.WorkflowRef)

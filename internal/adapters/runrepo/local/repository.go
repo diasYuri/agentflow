@@ -27,10 +27,42 @@ func New(baseDir string) *Repository {
 	return &Repository{baseDir: baseDir, runs: map[string]string{}}
 }
 
+// runDirFor returns the on-disk directory for a run, given its
+// RunSource. SourceGoal runs are placed under `<baseDir>/dynamic/` so
+// they never mix with file-loaded runs; everything else lives
+// directly under baseDir. The Source field on meta is normalized
+// before path resolution.
+func (r *Repository) runDirFor(meta run.RunMetadata) string {
+	src := meta.Source.Normalize()
+	if sub := src.Subdir(); sub != "" {
+		return filepath.Join(r.baseDir, sub, meta.RunID)
+	}
+	return filepath.Join(r.baseDir, meta.RunID)
+}
+
+// findRunDir scans the on-disk layout for a run directory. It checks
+// the base directory and any known source subdirectories (currently
+// just `dynamic/`) so callers can locate a run by ID regardless of
+// where it was originally created. Returns "" if the run is not
+// present on disk.
+func (r *Repository) findRunDir(runID string) string {
+	candidates := []string{
+		filepath.Join(r.baseDir, runID),
+		filepath.Join(r.baseDir, "dynamic", runID),
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && info.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
 func (r *Repository) CreateRun(ctx context.Context, meta run.RunMetadata) (run.RunHandle, error) {
 	_ = ctx
+	meta.Source = meta.Source.Normalize()
 	meta.OutputDir = r.baseDir
-	dir := filepath.Join(r.baseDir, meta.RunID)
+	dir := r.runDirFor(meta)
 	if err := os.MkdirAll(filepath.Join(dir, "nodes"), 0o755); err != nil {
 		return run.RunHandle{}, err
 	}
@@ -343,12 +375,12 @@ func (r *Repository) RunDir(runID string) (string, bool) {
 	if dir, ok := r.runs[runID]; ok {
 		return dir, true
 	}
-	dir := filepath.Join(r.baseDir, runID)
-	if _, err := os.Stat(dir); err == nil {
-		r.runs[runID] = dir
-		return dir, true
+	dir := r.findRunDir(runID)
+	if dir == "" {
+		return "", false
 	}
-	return "", false
+	r.runs[runID] = dir
+	return dir, true
 }
 
 func writeJSON(path string, value any) error {
@@ -384,6 +416,17 @@ func (r *Repository) ensureRunDir(runID string) string {
 	if dir, ok := r.runs[runID]; ok {
 		return dir
 	}
+	// First, look for an existing run directory on disk (in the base
+	// dir or in any known source subdirectory). This handles resume
+	// and other lookups that happen before the run is cached in
+	// memory.
+	if dir := r.findRunDir(runID); dir != "" {
+		r.runs[runID] = dir
+		return dir
+	}
+	// Default: assume the run will be created at the base dir. The
+	// actual path is finalized in CreateRun once the RunMetadata
+	// (and its Source) is known.
 	dir := filepath.Join(r.baseDir, runID)
 	r.runs[runID] = dir
 	return dir

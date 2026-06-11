@@ -77,6 +77,7 @@ After installing, run `agentflow doctor` to validate your environment.
 - `agentflow dry-run <workflow>`: resolve inputs and show the plan.
 - `agentflow run <workflow>`: execute through `agentflowd` by default.
 - `agentflow run <workflow> -it`: run in the foreground without the daemon.
+- `agentflow goal "<free-form goal>"`: refine a goal through a multi-turn conversation with an orchestrator agent (pi v2 by default), generate a workflow, and launch it. The generated spec and run live under `~/.agentflow/runs/dynamic/<id>/` for resilience. See [Goal-driven orchestration](#goal-driven-orchestration) below.
 - `agentflow migrate <workflow>`: migrate workflow v1 to v2.
 - `agentflow project add <name> <path>`: register a project.
 - `agentflow project list`: list registered projects.
@@ -115,11 +116,12 @@ AgentFlow is organized to separate intent, planning, and execution. That reduces
 
 - `cmd/agentflow/` and `cmd/agentflowd/` contain the application entrypoints.
 - `internal/cli/` turns commands and flags into explicit actions.
-- `internal/app/` coordinates use cases without depending on infrastructure details.
+- `internal/app/` coordinates use cases without depending on infrastructure details. `internal/app/goal/` is the goal-driven orchestrator that turns a free-form goal into a workflow.
 - `internal/core/workflow/` models and validates the workflow DSL.
 - `internal/core/runtime/` executes the plan, tracks state, and handles failures.
 - `internal/daemon/` persists runs, exposes RPC, and keeps execution running in the background.
 - `internal/adapters/` connects the core to YAML, agents, Git, worktrees, SQLite, and other integrations.
+- `internal/agentv2/` is the streaming, session-aware v2 provider interface (pi, claude, codex, opencode all implement it).
 - `internal/tui/` provides the interactive interface without mixing UI concerns into domain logic.
 
 That separation is what puts AgentFlow ahead of simpler tools: a workflow is not just a prompt script. It becomes an execution artifact with validation, persistence, observability, and state recovery.
@@ -130,7 +132,39 @@ In practice, that means:
 - you can isolate execution in the background through the daemon;
 - you can audit results and artifacts after the run;
 - you can repeat the same process across teams without re-explaining the mechanics;
-- you can combine deterministic steps and agent-driven steps in one flow.
+- you can combine deterministic steps and agent-driven steps in one flow;
+- you can describe what you want in plain language and let `agentflow goal` design the workflow.
+
+## Goal-driven orchestration
+
+In addition to declared YAML workflows, AgentFlow can **generate a workflow at runtime** from a free-form goal. The orchestrator agent (pi v2 by default) refines the goal through a multi-turn conversation, generates a `WorkflowSpec` JSON document constrained by a JSON schema, validates the spec, and hands it off to the regular runtime.
+
+```sh
+# Refine a goal through a REPL and launch the generated workflow.
+agentflow goal "fix the auth bug in cmd/server --skip-payment for now"
+
+# Same, with a multi-line goal from disk.
+agentflow goal -f samples/goals/fix-auth-bug.md
+
+# Non-interactive: single round-trip, no user input. Good for CI.
+agentflow goal "summarize the README" --non-interactive --yes
+
+# Dry-run: generate + validate the spec, do not launch.
+agentflow goal "build a tiny test" --dry-run
+
+# Pick a different orchestrator provider. Any v2 provider works.
+agentflow goal "summarize the README" --orchestrator claude
+```
+
+What happens behind the scenes:
+
+1. **Refine.** The orchestrator (pi v2 by default) reads the goal and asks clarifying questions one at a time until it is unambiguous. The CLI's REPL presents the orchestrator's response and reads the user's reply. The orchestrator outputs a `<refined>` block with a structured summary.
+2. **Generate.** The orchestrator receives the refined summary and is asked to emit a `WorkflowSpec` JSON document constrained by a JSON schema. Up to 3 retries on validation failure.
+3. **Validate.** The generated spec is validated against the existing workflow validator and plan builder (no cycles, valid node kinds, known providers, etc.).
+4. **Persist.** The spec is written to `~/.agentflow/runs/dynamic/<runID>/workflow.yaml`. The run metadata is also written to the daemon's SQLite index with `source=goal`.
+5. **Launch.** The run is handed off to the regular `RunWorkflowUseCase`. Events, checkpoints, supervisor, and circuit-breaker all work as for any other run.
+
+Goal runs are first-class runs: they show up in `agentflow workflow list` (filterable by `--source goal`), support `pause` / `resume` / `inspect` / `logs`, and can be re-launched via the persisted spec.
 
 ## Useful Flags
 

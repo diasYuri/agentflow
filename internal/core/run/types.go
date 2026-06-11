@@ -85,6 +85,51 @@ type RunMetadata struct {
 	StartedAt    time.Time `json:"started_at"`
 	OutputDir    string    `json:"output_dir"`
 	Tag          string    `json:"tag,omitempty"`
+
+	// Source identifies how the run was created (file-loaded vs goal-
+	// generated). Empty means SourceWorkflow. See source.go.
+	Source RunSource `json:"source,omitempty"`
+
+	// GoalText is the raw user-typed goal, only set when Source ==
+	// SourceGoal. Useful for `agentflow workflow list` and audit logs.
+	GoalText string `json:"goal_text,omitempty"`
+
+	// RefinedGoal captures the orchestrator's structured understanding
+	// of the goal after multi-turn refinement. Only set when Source ==
+	// SourceGoal.
+	RefinedGoal *RefinedSummary `json:"refined_goal,omitempty"`
+
+	// GeneratedWorkflowPath is the absolute path to the YAML file
+	// holding the generated workflow spec. Only set for SourceGoal
+	// runs. Lives under the dynamic-runs subdirectory so it never
+	// collides with hand-authored workflow files in
+	// `.agentflow/workflows/`.
+	GeneratedWorkflowPath string `json:"generated_workflow_path,omitempty"`
+}
+
+// RefinedSummary is the orchestrator's structured understanding of a
+// goal, produced by the multi-turn refinement step. It is persisted
+// alongside the run so the user can later inspect "what the
+// orchestrator thought I meant" without re-running the refinement.
+type RefinedSummary struct {
+	// Title is a short, human-readable name for the goal (e.g.
+	// "fix-gh-42-auth-bug"). Used to derive the run tag when the user
+	// does not override it.
+	Title string `json:"title,omitempty"`
+	// Slug is a normalized identifier derived from the title. Used
+	// for the run tag and the generated workflow name.
+	Slug string `json:"slug,omitempty"`
+	// Scope describes what is in/out of scope for the workflow.
+	Scope string `json:"scope,omitempty"`
+	// Assumptions captures any assumptions the orchestrator made when
+	// the user did not provide enough detail.
+	Assumptions []string `json:"assumptions,omitempty"`
+	// AcceptanceCriteria are the conditions under which the user will
+	// consider the goal complete.
+	AcceptanceCriteria []string `json:"acceptance_criteria,omitempty"`
+	// Rounds is how many refinement turns the orchestrator used to
+	// converge on this summary. Exposed for telemetry.
+	Rounds int `json:"rounds,omitempty"`
 }
 
 type RunHandle struct {

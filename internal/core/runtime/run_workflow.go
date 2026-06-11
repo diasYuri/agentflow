@@ -68,6 +68,9 @@ func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResu
 			WorkingDir:  opts.WorkingDir,
 			Pause:       opts.Pause,
 			Tag:         opts.Tag,
+			Source:      opts.Source,
+			GoalText:    opts.GoalText,
+			RefinedGoal: opts.RefinedGoal,
 		})
 	}
 	prepared, err := uc.prepareRunWorkflow(ctx, opts)
@@ -78,13 +81,17 @@ func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResu
 		return RunResult{Status: corerun.RunPlanned, Plan: prepared.plan}, nil
 	}
 	return handlers.Execute(ctx, svc, handlers.ExecutionRequest{
-		RunID:              opts.RunID,
-		WorkflowSourcePath: prepared.sourcePath,
-		Plan:               prepared.plan,
-		Inputs:             prepared.resolvedInputs,
-		WorkingDir:         opts.WorkingDir,
-		Pause:              opts.Pause,
-		Tag:                opts.Tag,
+		RunID:                 opts.RunID,
+		WorkflowSourcePath:    prepared.sourcePath,
+		Plan:                  prepared.plan,
+		Inputs:                prepared.resolvedInputs,
+		WorkingDir:            opts.WorkingDir,
+		Pause:                 opts.Pause,
+		Tag:                   opts.Tag,
+		Source:                opts.Source,
+		GoalText:              opts.GoalText,
+		RefinedGoal:           opts.RefinedGoal,
+		GeneratedWorkflowPath: opts.GeneratedWorkflowPath,
 	})
 }
 
