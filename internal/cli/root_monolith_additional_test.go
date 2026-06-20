@@ -824,26 +824,3 @@ func TestDaemonStartCommandBranchesCoverRemainingPaths(t *testing.T) {
 		}
 	})
 }
-
-func TestTUICommandReturnsWhenDaemonIsRequiredAndUnavailable(t *testing.T) {
-	cmd := newTUICommand()
-	var out bytes.Buffer
-	cmd.SetIn(bytes.NewBuffer(nil))
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"--daemon"})
-
-	done := make(chan error, 1)
-	go func() {
-		done <- cmd.Execute()
-	}()
-
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "tty") {
-			t.Fatalf("expected tty error, got %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("tui command did not exit")
-	}
-}

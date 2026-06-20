@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/diasYuri/agentflow/internal/daemon"
-	"github.com/diasYuri/agentflow/internal/tui/theme"
 	"github.com/spf13/cobra"
 )
 
@@ -133,26 +132,7 @@ func TestHelperFunctionsCoverEdgeCases(t *testing.T) {
 	})
 }
 
-func TestThemeValueAndExecuteCoverBranches(t *testing.T) {
-	mode := theme.ModeDark
-	v := &themeValue{mode: &mode}
-
-	if got := v.String(); got != "dark" {
-		t.Fatalf("expected string form dark, got %q", got)
-	}
-	if err := v.Set("light"); err != nil {
-		t.Fatalf("unexpected set error: %v", err)
-	}
-	if mode != theme.ModeLight {
-		t.Fatalf("expected set to update mode, got %s", mode)
-	}
-	if err := v.Set("invalid"); err == nil || !strings.Contains(err.Error(), "invalid theme") {
-		t.Fatalf("expected invalid theme error, got %v", err)
-	}
-	if got := v.Type(); got != "string" {
-		t.Fatalf("expected type string, got %q", got)
-	}
-
+func TestExecuteCoversHelpBranch(t *testing.T) {
 	oldArgs := os.Args
 	os.Args = []string{"agentflow", "--help"}
 	t.Cleanup(func() { os.Args = oldArgs })

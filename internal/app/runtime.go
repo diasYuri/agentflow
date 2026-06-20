@@ -31,6 +31,15 @@ type RuntimeOptions struct {
 	LogFormat        string
 	EventsJSONL      string
 	EventWriter      io.Writer
+	// DisableStdoutSink is an explicit kill switch for
+	// the line-oriented stdout event sink. When true,
+	// the runtime does not construct the sink even if
+	// EventWriter is non-nil. The goal TUI sets this to
+	// true so raw event lines never interleave with the
+	// bubbletea render. Belt-and-suspenders: even if a
+	// future caller accidentally sets EventWriter, the
+	// TUI stays clean.
+	DisableStdoutSink bool
 	RunRoot          string
 	Workflows        ports.WorkflowRepository
 }
@@ -117,7 +126,7 @@ func NewRunWorkflowUseCase(opts RuntimeOptions) (*runworkflow.RunWorkflowUseCase
 		return nil, err
 	}
 	var sink ports.EventSink = eventSink
-	if opts.EventWriter != nil {
+	if opts.EventWriter != nil && !opts.DisableStdoutSink {
 		logFormat := opts.LogFormat
 		if logFormat == "" {
 			logFormat = "text"

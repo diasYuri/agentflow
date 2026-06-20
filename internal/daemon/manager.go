@@ -37,6 +37,11 @@ type Manager struct {
 	records      map[string]*runRecord
 	queue        []string
 	runningCount int
+
+	// healSupervisor is the long-lived heal queue
+	// runner. Wired in NewManagerWithStore. nil when
+	// the heal feature is disabled.
+	healSupervisor *HealSupervisor
 }
 
 type runRecord struct {
@@ -88,6 +93,45 @@ func (m *Manager) SetCircuitBreaker(b *CircuitBreaker) {
 
 func (m *Manager) CircuitBreaker() *CircuitBreaker {
 	return m.breaker
+}
+
+// SetHealSupervisor attaches a HealSupervisor to the
+// manager. The supervisor is the long-lived owner of
+// the heal queue; the manager holds a reference so the
+// HTTP handler can dispatch through it. Called once at
+// daemon boot, immediately after NewManagerWithStore.
+func (m *Manager) SetHealSupervisor(s *HealSupervisor) {
+	m.healSupervisor = s
+	if s != nil {
+		// Rebuild the in-memory queue from any
+		// pending markers on disk. This handles
+		// daemon restarts cleanly: any heal job
+		// that was `pending` before the crash is
+		// reloaded and dispatched when its run
+		// finishes.
+		_ = s.loadPersistedHealJobs(m.cfg.RunRoot)
+	}
+}
+
+// RegisterHealJob is the public entry point used by
+// the /v1/heal-jobs handler. Delegates to the
+// supervisor when one is configured; returns an error
+// when the heal feature is disabled.
+func (m *Manager) RegisterHealJob(job HealJob) (HealJob, error) {
+	if m.healSupervisor == nil {
+		return HealJob{}, fmt.Errorf("heal feature is not configured on this daemon")
+	}
+	return m.healSupervisor.RegisterHealJob(job)
+}
+
+// ListHealJobs is the read-side handler for
+// /v1/heal-jobs GET. Returns an empty slice when the
+// heal feature is disabled.
+func (m *Manager) ListHealJobs() []HealJob {
+	if m.healSupervisor == nil {
+		return nil
+	}
+	return m.healSupervisor.ListHealJobs()
 }
 
 func (m *Manager) providersUsedByWorkflow(ctx context.Context, ref string) []string {

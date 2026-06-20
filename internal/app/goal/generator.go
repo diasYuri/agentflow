@@ -44,6 +44,12 @@ type Generator struct {
 	// Validator, when non-nil, is called on every attempt. A
 	// non-empty error string from Validator drives a retry.
 	Validator *Validator
+	// OnAttempt, when non-nil, is invoked at three points per
+	// attempt: "running" at the start, "error" when validation
+	// fails (errMsg carries the report), "ok" when the attempt
+	// succeeds. The orchestrator installs a closure that
+	// translates these into observer.Event values. Nil is no-op.
+	OnAttempt func(attempt int, status, errMsg string)
 }
 
 const defaultMaxGenerateRetries = 3
@@ -85,6 +91,9 @@ func (g *Generator) Generate(ctx context.Context, refinedJSON string) (*corework
 	infinite := maxRetries < 0
 	for attempt := 0; infinite || attempt <= maxRetries; attempt++ {
 		attempts++
+		if g.OnAttempt != nil {
+			g.OnAttempt(attempts, "running", "")
+		}
 		var prompt, continuePrompt string
 		if attempt == 0 {
 			prompt = generatorFirstPrompt(refinedJSON)
@@ -116,6 +125,9 @@ func (g *Generator) Generate(ctx context.Context, refinedJSON string) (*corework
 		if err != nil {
 			lastValidation = "could not parse JSON: " + err.Error()
 			lastRaw = result.Text
+			if g.OnAttempt != nil {
+				g.OnAttempt(attempts, "error", lastValidation)
+			}
 			continue
 		}
 		lastRaw = rawJSON
@@ -123,8 +135,22 @@ func (g *Generator) Generate(ctx context.Context, refinedJSON string) (*corework
 		spec, err := parseSpecFromJSON(rawJSON)
 		if err != nil {
 			lastValidation = "could not decode workflow.Spec: " + err.Error()
+			if g.OnAttempt != nil {
+				g.OnAttempt(attempts, "error", lastValidation)
+			}
 			continue
 		}
+		// Defensive: when the spec is v1, strip any v2-only
+		// fields (imports/outputs/hooks/steps) the LLM may
+		// have emitted. The v1 validator rejects these
+		// fields, and the YAML loader would reject them at
+		// launch time even if the in-memory validator passed
+		// (the LLM frequently emits `"imports": null`, which
+		// round-trips through the YAML marshaller as
+		// `imports: []` and trips the loader's check). The
+		// spec.go omitempty fix is the primary defense;
+		// this is a backstop.
+		stripV2FieldsForV1(spec)
 		lastSpec = spec
 
 		// Run our validator. The result is empty on success.
@@ -135,8 +161,14 @@ func (g *Generator) Generate(ctx context.Context, refinedJSON string) (*corework
 			}
 			if report != "" {
 				lastValidation = report
+				if g.OnAttempt != nil {
+					g.OnAttempt(attempts, "error", report)
+				}
 				continue
 			}
+		}
+		if g.OnAttempt != nil {
+			g.OnAttempt(attempts, "ok", "")
 		}
 		return spec, attempts, nil
 	}
@@ -293,4 +325,52 @@ func parseSpecFromJSON(raw string) (*coreworkflow.WorkflowSpec, error) {
 	}
 
 	return nil, fmt.Errorf("response is neither a complete workflow.Spec nor a {nodes:[...]} wrapper")
+}
+
+// stripV2FieldsForV1 clears the v2-only fields on spec and on
+// every node when its version is v1. The v1 validator rejects:
+//
+//   - spec-level v2 fields: imports, outputs, hooks, steps
+//   - node-level v2 fields: ref, params, outputs
+//
+// The YAML loader also rejects non-empty imports. Even when
+// the LLM emits `"imports": null` (which unmarshals to a nil
+// slice and passes the in-memory validator), the YAML
+// marshaller without `omitempty` would write `imports: []` and
+// the YAML loader would re-introduce a non-nil empty slice —
+// tripping the use-case validator at launch time. Same for
+// `params: {}` and `outputs: {}` on nodes: the YAML roundtrip
+// reinjects them as non-nil empty maps, and the v1 validator's
+// `validateV1WorkflowScope` walks every node rejecting
+// `node.Params != nil`. The WorkflowSpec and NodeSpec yaml
+// tags are now omitempty, but we still strip here as a
+// backstop in case a future code path introduces a v2 field
+// without updating the strip helper.
+func stripV2FieldsForV1(spec *coreworkflow.WorkflowSpec) {
+	if spec == nil {
+		return
+	}
+	if spec.Version != coreworkflow.WorkflowVersion1 {
+		return
+	}
+	spec.Imports = nil
+	spec.Outputs = nil
+	spec.Hooks = nil
+	spec.Steps = nil
+	stripV2FieldsForV1Nodes(spec.Nodes)
+}
+
+// stripV2FieldsForV1Nodes clears the v2-only fields (Ref, Params,
+// Outputs) on every node, recursively descending into nested node
+// trees so that `for_each` sub-nodes are also stripped. Mirrors
+// the per-node check in `validateV1WorkflowScope`.
+func stripV2FieldsForV1Nodes(nodes []coreworkflow.NodeSpec) {
+	for i := range nodes {
+		nodes[i].Ref = ""
+		nodes[i].Params = nil
+		nodes[i].Outputs = nil
+		if len(nodes[i].Nodes) > 0 {
+			stripV2FieldsForV1Nodes(nodes[i].Nodes)
+		}
+	}
 }

@@ -51,7 +51,7 @@ func (p *Provider) RunV2(ctx context.Context, req agentv2.Request, sink agentv2.
 	if err != nil {
 		return agentv2.Result{}, ports.NewProviderError(ports.ProviderErrorProcessSpawnFailed, "pi", err)
 	}
-	stderr := &safeBuffer{}
+	stderr := newSafeBuffer(maxErrorOutputBytes)
 	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {
@@ -62,15 +62,20 @@ func (p *Provider) RunV2(ctx context.Context, req agentv2.Request, sink agentv2.
 	go func() { _ = cmd.Wait(); close(done) }()
 
 	session := &rpcSession{
-		stdin:            stdin,
-		reader:           bufio.NewReader(stdout),
-		captureRawEvents: true,
-		sink:             sink,
-		provider:         req.Provider,
-		runID:            req.RunID,
-		nodeID:           req.NodeID,
-		instanceID:       req.InstanceID,
-		attempt:          req.Attempt,
+		stdin:    stdin,
+		reader:   bufio.NewReader(stdout),
+		sink:     sink,
+		provider: req.Provider,
+		runID:    req.RunID,
+		nodeID:   req.NodeID,
+		// captureRawEvents stays false in v2: the sink is the
+		// single source of truth and emits each event live. The
+		// rawEvents buffer would duplicate the same payloads
+		// (including every message_update Data map) for every
+		// turn and every structured-output retry, pinning heap
+		// until the result goes out of scope.
+		instanceID: req.InstanceID,
+		attempt:    req.Attempt,
 	}
 	if req.Session != nil && strings.TrimSpace(req.Session.Token) != "" {
 		session.sessionID = req.Session.Token
@@ -169,8 +174,7 @@ func (p *Provider) RunV2(ctx context.Context, req agentv2.Request, sink agentv2.
 		}
 
 		result := agentv2.Result{
-			Text:      text,
-			RawEvents: convertPiEvents(session.rawEvents),
+			Text: text,
 			Metadata: map[string]any{
 				"pi": map[string]any{
 					"assistant_text": msgToMap(assistantTextResp),

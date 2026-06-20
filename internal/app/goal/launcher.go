@@ -145,6 +145,20 @@ func (l *Launcher) Launch(
 	}
 
 	runResult, err := l.UseCase.Run(ctx, opts)
+	// Surface the underlying RunResult on the public
+	// Result even on error. The runtime can return
+	// (RunResult, err) where err wraps a node failure
+	// but the RunResult has a meaningful Status
+	// (RunFailed / RunPaused / RunCancelled) the
+	// orchestrator needs to inspect to decide whether
+	// to heal. Discarding the RunResult on error was
+	// a bug: it made the engine unable to recover
+	// from launch errors. The orchestrator's heal
+	// phase can only fire when res.RunResult is
+	// non-nil.
+	if runResult.RunID != "" {
+		res.RunResult = &runResult
+	}
 	if err != nil {
 		return res, fmt.Errorf("launcher: use case run: %w", err)
 	}

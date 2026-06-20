@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/diasYuri/agentflow/internal/app/goal"
 	"github.com/diasYuri/agentflow/internal/daemon"
 )
 
@@ -28,14 +29,18 @@ type options struct {
 	tag              string
 
 	// Goal-specific options (used by the `agentflow goal` command).
-	goalOrchestrator      string
-	goalModel             string
-	goalMaxRefineRounds   int
-	goalMaxGenerateTries  int
-	goalYes               bool
-	goalSavePath          string
-	goalNonInteractive    bool
-	goalFile              string
+	goalOrchestrator       string
+	goalModel              string
+	goalMaxRefineRounds    int
+	goalMaxRefineQuestions int
+	goalMaxGenerateTries   int
+	goalMaxHealRounds      int
+	goalHeal               bool
+	goalYes                bool
+	goalSavePath           string
+	goalNonInteractive     bool
+	goalFile               string
+	goalWatch              bool
 }
 
 type workflowRunClient interface {
@@ -67,6 +72,54 @@ var newWorkflowRunClient = func(socketPath string) workflowRunClient {
 
 var newDaemonClient = func(socketPath string) workflowDaemonClient {
 	return daemon.NewClient(socketPath)
+}
+
+// goalHealerDaemonClient is the narrow daemon surface the
+// goal healer uses. Defined in the cli package (not in the
+// goal package) so the goal package does not import the cli
+// package — the cli wires this interface as a closure over
+// daemon.NewClient at runGoal time. The interface mirrors
+// goal.GoalHealerDaemonClient so the healer's tests can
+// supply their own implementation while production code
+// uses the real daemon client.
+//
+// We translate the daemon's full response types into the
+// goal package's narrow response types so the cli stays
+// decoupled from the goal package's internals.
+type goalHealerDaemonClient interface {
+	ResumeWorkflow(ctx context.Context, runID string) (goal.HealDaemonResumeResponse, error)
+	CancelWorkflow(ctx context.Context, runID string) (goal.HealDaemonCancelResponse, error)
+	WorkflowStatus(ctx context.Context, runID string) (goal.HealDaemonStatusResponse, error)
+}
+
+type goalHealerDaemonClientAdapter struct {
+	c *daemon.Client
+}
+
+func (a *goalHealerDaemonClientAdapter) ResumeWorkflow(ctx context.Context, runID string) (goal.HealDaemonResumeResponse, error) {
+	_, err := a.c.ResumeWorkflow(ctx, runID)
+	return goal.HealDaemonResumeResponse{OK: err == nil}, err
+}
+
+func (a *goalHealerDaemonClientAdapter) CancelWorkflow(ctx context.Context, runID string) (goal.HealDaemonCancelResponse, error) {
+	_, err := a.c.CancelWorkflow(ctx, runID)
+	return goal.HealDaemonCancelResponse{OK: err == nil}, err
+}
+
+func (a *goalHealerDaemonClientAdapter) WorkflowStatus(ctx context.Context, runID string) (goal.HealDaemonStatusResponse, error) {
+	resp, err := a.c.WorkflowStatus(ctx, runID)
+	if err != nil {
+		return goal.HealDaemonStatusResponse{}, err
+	}
+	return goal.HealDaemonStatusResponse{
+		ID:          resp.Run.ID,
+		Status:      resp.Run.Status,
+		PauseReason: resp.Run.PauseReason,
+	}, nil
+}
+
+var newGoalHealerDaemonClient = func(socketPath string) goalHealerDaemonClient {
+	return &goalHealerDaemonClientAdapter{c: daemon.NewClient(socketPath)}
 }
 
 var workflowWatchInterval = 5 * time.Second

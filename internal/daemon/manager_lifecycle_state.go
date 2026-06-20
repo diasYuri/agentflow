@@ -159,6 +159,17 @@ func (m *Manager) finish(runID string, result runworkflow.RunResult, err error) 
 		return
 	}
 	m.logger.Info("workflow finished", "run_id", runID, "status", result.Status)
+
+	// Hand the run off to the heal supervisor. The
+	// supervisor checks whether the run has a pending
+	// `heal.json` marker and, if the run finished in a
+	// healable terminal state, runs the heal as a
+	// supervised service. Safe to call when no
+	// supervisor is configured (the manager is nil in
+	// tests).
+	if m.healSupervisor != nil {
+		m.healSupervisor.enqueueOnFinish(runID, result)
+	}
 }
 
 func (m *Manager) releaseRunSlot(runID string) {

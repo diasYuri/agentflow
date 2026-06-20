@@ -17,41 +17,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func TestTUICommandExists(t *testing.T) {
-	cmd := NewRootCommand()
-	if cmd := findSubcommand(cmd, "tui"); cmd == nil {
-		t.Fatal("expected tui command to be registered")
-	}
-}
-
-func TestTUICommandAcceptsFlags(t *testing.T) {
-	cmd := NewRootCommand()
-	tui := findSubcommand(cmd, "tui")
-	if tui == nil {
-		t.Fatal("expected tui command")
-	}
-	if err := tui.ParseFlags([]string{"--workflow", "build", "--run", "run-1", "--no-mouse", "--theme", "dark"}); err != nil {
-		t.Fatalf("unexpected flag parse error: %v", err)
-	}
-}
-
-func TestTUICommandHelp(t *testing.T) {
-	cmd := NewRootCommand()
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"tui", "--help"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	got := out.String()
-	for _, want := range []string{"tui", "--workflow", "--run", "--daemon", "--no-mouse", "--theme"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("expected %q in help output:\n%s", want, got)
-		}
-	}
-}
-
 func findSubcommand(cmd *cobra.Command, name string) *cobra.Command {
 	for _, c := range cmd.Commands() {
 		if c.Name() == name {

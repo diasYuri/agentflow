@@ -1,6 +1,18 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"context"
+
+	"github.com/spf13/cobra"
+)
+
+// Execute builds the root command, attaches the given context, and
+// runs it. It is the entry point used by the cmd/agentflow binary.
+func Execute(ctx context.Context) error {
+	cmd := NewRootCommand()
+	cmd.SetContext(ctx)
+	return cmd.Execute()
+}
 
 func NewRootCommand() *cobra.Command {
 	opts := &options{logFormat: "text"}
@@ -18,7 +30,6 @@ func NewRootCommand() *cobra.Command {
 		newProjectCommand(),
 		newDaemonCommand(opts),
 		newWorkflowCommand(opts),
-		newTUICommand(),
 		newWebCommand(),
 		newSlackCommand(),
 		newVersionCommand(),

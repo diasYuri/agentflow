@@ -25,6 +25,7 @@ import (
 
 	"github.com/diasYuri/agentflow/internal/agentv2"
 	"github.com/diasYuri/agentflow/internal/core/run"
+	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
 )
 
@@ -79,10 +80,27 @@ type Request struct {
 	// for tests).
 	MaxRefineRounds int
 
+	// MaxRefineQuestions caps the number of user-visible questions
+	// the resolver is allowed to ask. Zero means the package
+	// default (1). Once the cap is reached, follow-up "questions"
+	// are silenced and treated as a continue signal so the LLM is
+	// forced to converge. Negative disables the cap (useful for
+	// tests that drive a long multi-turn conversation).
+	MaxRefineQuestions int
+
 	// MaxGenerateRetries caps the number of generator retries
 	// after a validation failure. Zero means the package default
 	// (3). Negative disables the cap.
 	MaxGenerateRetries int
+
+	// MaxHealRounds caps the number of self-heal rounds the
+	// orchestrator runs after a failed run. Zero means the
+	// package default (2). Negative disables the healer
+	// entirely — the orchestrator emits StageHeal StatusSkipped
+	// and returns without re-launching. The healer is a
+	// separate phase from the resolver/generator; it does not
+	// invoke the user-facing multi-turn refinement loop.
+	MaxHealRounds int
 
 	// DryRun, when true, generates + validates the spec but does
 	// not launch a run. The returned Result has a non-nil Spec
@@ -129,6 +147,217 @@ type Result struct {
 	// GenerateAttempts is the number of generator calls (initial
 	// + retries). Exposed for telemetry.
 	GenerateAttempts int
+
+	// HealAttempts is the number of self-heal rounds the
+	// orchestrator ran. Zero when the run succeeded on the
+	// first launch or the healer was disabled
+	// (req.MaxHealRounds < 0). The CLI prints this in the
+	// success line and the TUI surfaces it in the result
+	// card.
+	HealAttempts int
+
+	// RunResult is the underlying runtime RunResult from the
+	// LAST launch (the initial one or, if the healer fired,
+	// the healer's re-launch). Nil on DryRun. The orchestrator
+	// uses it to inspect the terminal Status, PauseReason, and
+	// Summary so the healer can pick the right strategy.
+	// Exposed on the public Result so the CLI can show
+	// FailureReason in the failure path.
+	RunResult *runworkflow.RunResult
+}
+
+// HealContext is the healer's input. It carries everything
+// the healer needs to either fix the spec or talk to the
+// daemon, without re-reading the prior Result. The
+// orchestrator builds it from the post-launch Result and
+// passes it to Healer.Heal.
+type HealContext struct {
+	// PriorSpec is the spec that the failed run was using.
+	// Always non-nil.
+	PriorSpec *workflow.WorkflowSpec
+
+	// PriorSpecYAML is the YAML the launcher wrote to disk
+	// for the prior run. The healer inlines it into the
+	// first prompt so the LLM sees the exact text the
+	// runtime saw.
+	PriorSpecYAML string
+
+	// PriorSpecPath is the absolute path of the YAML file
+	// on disk. Empty when the run was a DryRun that failed
+	// (no file was written).
+	PriorSpecPath string
+
+	// PriorRefined is the refined goal summary from the
+	// refine phase. The healer inlines it into the prompt
+	// so the LLM does not lose context about the original
+	// goal.
+	PriorRefined *run.RefinedSummary
+
+	// PriorRunID is the run id the prior launcher returned.
+	// Empty on DryRun.
+	PriorRunID string
+
+	// PriorRunDir is the run directory of the prior run.
+	// The healer inspects it for checkpoint.json to decide
+	// between fixAndResume and fixAndRerun.
+	PriorRunDir string
+
+	// PriorRunResult is the underlying RunResult the
+	// launcher received from the use case. Status,
+	// PauseReason, and Summary drive the strategy table.
+	PriorRunResult runworkflow.RunResult
+
+	// Goal is the original free-form goal text. Inlined
+	// into the heal prompt as a refresher.
+	Goal string
+
+	// PriorFailure é o snapshot estruturado da falha do
+	// run anterior, extraído de events.jsonl + spec. Usado
+	// pelo heal prompt para dar à LLM visibilidade sobre
+	// O QUE falhou dentro do nó, não só o erro resumido.
+	// É opcional: nil se events.jsonl não puder ser lido
+	// ou se o run terminou em sucesso (no-op para o
+	// healer).
+	PriorFailure *PriorFailure
+}
+
+// PriorFailure é o resumo estruturado da falha do run
+// anterior. Construído em `buildPriorFailure` (healer.go)
+// a partir de `<runDir>/events.jsonl` + o `PriorSpec`. Os
+// campos são projetados para serem serializados diretamente
+// no heal prompt: cada campo vira uma seção do bloco
+// "Failure context:" que o LLM lê.
+type PriorFailure struct {
+	// Heuristics é a lista de hints textuais pré-computados
+	// em Go ("provider-side", "bash-side", "spec-side")
+	// que a LLM deve raciocinar contra. Cada hint é uma
+	// linha curta com semântica de dica (não de instrução).
+	Heuristics []string
+
+	// FailedNodes é um entry por nó com status não-success
+	// (Failed / Timeout / Cancelled). Inclui o command /
+	// prompt / working_dir / env do spec, stderr / exit code
+	// do run, e os eventos recentes.
+	FailedNodes []FailedNodeSummary
+
+	// SuggestedStrategy é "fix_spec" (LLM conserta a spec)
+	// ou "return_with_blockers" (LLM retorna a spec inalterada
+	// com a lista `blockers` preenchida). Pré-computado em Go
+	// via heurística sobre o event log.
+	SuggestedStrategy string
+
+	// SuggestedBlockers é uma lista de strings para usar no
+	// campo `blockers` se `SuggestedStrategy ==
+	// "return_with_blockers"`. Vazio caso contrário.
+	SuggestedBlockers []string
+}
+
+// FailedNodeSummary é o resumo de um nó que terminou em
+// estado não-success. Os campos `Command`, `Prompt`,
+// `WorkingDir`, `Env` vêm do spec (PriorSpec.Nodes[i]);
+// `Error`, `Stderr`, `Stdout`, `ExitCode`, `Attempts`
+// vêm do summary (PriorRunResult.Summary.Nodes[i]);
+// `EventCounts` e `RecentEvents` vêm de events.jsonl
+// (filtrado por NodeID).
+type FailedNodeSummary struct {
+	NodeID  string
+	Kind    string
+	Status  string
+	Provider string
+	Model   string
+
+	Error   string
+	Stderr  string
+	Stdout  string
+	ExitCode *int
+
+	// Do spec: o que o LLM precisa ver para entender o que
+	// estava sendo executado.
+	Command    string
+	Prompt     string
+	WorkingDir string
+	Env        map[string]string
+
+	// Contagem por event type. "agent.process_restart" → 3
+	// é o sinal primário de provider-side failure.
+	EventCounts map[string]int
+
+	// Lista de eventos recentes para este nó (capped,
+	// last-N). Fornece contexto de sequência: ex. três
+	// restarts antes do node.failed.
+	RecentEvents []RecentEvent
+}
+
+// RecentEvent é um único evento do events.jsonl, serializado
+// para inclusão no prompt. Mantém só `Type`, `Timestamp`, e
+// `Data` (map[string]any porque o `Data` dos eventos tem
+// shapes muito diferentes — `agent.process_restart` carrega
+// {provider, restart, max_process_restarts}, `node.bash.warning`
+// carrega {warning, command, shell, working_dir}).
+type RecentEvent struct {
+	Type      string
+	Timestamp string // RFC3339
+	NodeID    string
+	Data      map[string]any
+}
+
+// HealOutcome is the healer's return value. It mirrors
+// Result for the healer's own launch (a successful heal
+// produces a new Spec/SpecYAML/SpecPath/RunID) plus a few
+// heal-specific fields (Rounds, Skipped, SkipReason,
+// FailureReason). The orchestrator copies relevant fields
+// into the public Result and emits the terminal StageHeal
+// event based on Status.
+type HealOutcome struct {
+	// Spec is the new spec the healer produced and re-launched.
+	// Nil when the strategy was noop (RunSuccess /
+	// RunWaitingApproval).
+	Spec *workflow.WorkflowSpec
+
+	// SpecYAML, SpecPath, RunID, RunDir mirror the launcher's
+	// Result fields for the healer's relaunch.
+	SpecYAML string
+	SpecPath string
+	RunID    string
+	RunDir   string
+
+	// Rounds is the number of heal rounds the healer ran.
+	// Zero when the strategy was noop.
+	Rounds int
+
+	// Status is the terminal Status of the LAST run the
+	// healer drove. RunSuccess means the heal converged;
+	// any other value means the healer did not converge
+	// (and the orchestrator surfaces a StageHeal StatusError
+	// followed by StageError on the public Result).
+	Status run.RunStatus
+
+	// Skipped is true when the healer chose not to fire
+	// (RunSuccess / RunWaitingApproval). The orchestrator
+	// can use this to skip emitting a heal-failure event
+	// when the prior run was actually successful.
+	Skipped bool
+
+	// SkipReason is a short human-readable string describing
+	// why the healer skipped. Empty when the healer fired.
+	SkipReason string
+
+	// FailureReason is a human-readable string describing
+	// why the heal did not converge. Populated when
+	// Status != RunSuccess and the healer gave up (budget
+	// exhausted or non-fixable error).
+	FailureReason string
+
+	// LastHealDetail is a structured, multi-line summary
+	// of the heal's last round: heuristics detected, the
+	// last failure reason, and any suggested blockers. The
+	// orchestrator carries this in the StageHeal StatusError
+	// event so the TUI can show "what the LLM knew about
+	// the failure" instead of a generic "heal budget
+	// exhausted". Computed by the healer's last round via
+	// formatHealDetail (orchestrator.go); empty when the
+	// healer did not converge with a structured detail.
+	LastHealDetail string
 }
 
 // TurnInput is the input to the next resolver turn. Either
@@ -167,6 +396,17 @@ type TurnOutput struct {
 // their reply, and returns the next TurnInput. Returning
 // `{Done: true}` aborts the conversation cleanly.
 type ResolverTurn func(output TurnOutput) (TurnInput, error)
+
+// DaemonHealEnroller is the bridge between the orchestrator
+// and the daemon's heal queue. When the orchestrator has
+// finished the launch phase, it calls EnrollHeal; the
+// implementation writes the on-disk marker and POSTs the
+// job to the daemon. Returning a non-nil error tells the
+// orchestrator to fall back to the in-process Healer
+// (the daemon is offline or the registration failed).
+type DaemonHealEnroller interface {
+	EnrollHeal(req Request, res *Result) error
+}
 
 // ProviderSinkFunc adapts a function into an agentv2.Sink so the
 // caller can react to events (e.g. stream turn deltas to the CLI).

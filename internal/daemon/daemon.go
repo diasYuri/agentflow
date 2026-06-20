@@ -70,6 +70,8 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		FakeProviderPath: firstNonEmpty(cfg.FakeProviderPath, os.Getenv("AGENTFLOW_FAKE_PROVIDER_PATH")),
 	})
 	manager := NewManagerWithStore(cfg, runSupervisor, logger, store)
+	healSupervisor := NewHealSupervisor(manager, runSupervisor)
+	manager.SetHealSupervisor(healSupervisor)
 	breaker := NewCircuitBreaker(CircuitBreakerConfig{}, health, nil, logger, defaultProviderNames(health)...)
 	breaker.Start(ctx)
 	manager.SetCircuitBreaker(breaker)

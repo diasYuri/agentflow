@@ -26,6 +26,15 @@ const (
 	maxRPCRecordBytes          = 1 << 20  // 1 MiB
 	maxTextBytes               = 10 << 20 // 10 MiB
 	rawEventsEnvVar            = "AGENTFLOW_PI_CAPTURE_RAW_EVENTS"
+	// maxCapturedRawEvents caps the in-memory buffer of raw RPC
+	// events kept on the session for the v1 result. Without a
+	// cap, multi-turn orchestrations (goal refine, generate,
+	// heal) accumulate one event per RPC message per turn, with
+	// each Data map retaining the full decoded JSON payload —
+	// pinning heap until the session is dropped. 1024 is
+	// generous for post-mortem inspection while bounding the
+	// per-session cost to ~2 MiB.
+	maxCapturedRawEvents = 1024
 )
 
 type Provider struct {
@@ -312,7 +321,21 @@ func readJSONLRecord(reader *bufio.Reader, limit int) ([]byte, error) {
 }
 
 func (s *rpcSession) processEvent(msg *rpcMessage, raw []byte) error {
-	if s.captureRawEvents || s.sink != nil {
+	if s.captureRawEvents {
+		if len(s.rawEvents) >= maxCapturedRawEvents {
+			// Drop the oldest half so the buffer stays
+			// bounded while preserving the most recent
+			// context for post-mortem inspection. The
+			// dropped half is unreachable after the copy
+			// returns, so the GC can reclaim the Data
+			// maps and their backing strings.
+			drop := maxCapturedRawEvents / 2
+			copy(s.rawEvents, s.rawEvents[drop:])
+			for i := maxCapturedRawEvents - drop; i < maxCapturedRawEvents; i++ {
+				s.rawEvents[i] = ports.AgentEvent{}
+			}
+			s.rawEvents = s.rawEvents[:maxCapturedRawEvents-drop]
+		}
 		var data map[string]any
 		if err := json.Unmarshal(raw, &data); err == nil {
 			s.rawEvents = append(s.rawEvents, ports.AgentEvent{

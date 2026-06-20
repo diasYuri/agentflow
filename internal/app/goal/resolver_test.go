@@ -47,7 +47,12 @@ func TestResolverHandlesMultiTurnQuestion(t *testing.T) {
 		// Turn 3: refined block
 		agentv2.Result{Text: "<refined>\n{\"title\":\"x\",\"slug\":\"x\"}\n</refined>"},
 	)
-	r := &Resolver{Provider: prov, MaxRounds: 5}
+	// MaxQuestions: 2 is needed to drive this multi-turn
+	// conversation; the package default (1) is the over-asking
+	// guard, but the test exercises the path where a real
+	// back-and-forth is required (e.g. genuinely ambiguous
+	// goal that needs 2 clarifications before converging).
+	r := &Resolver{Provider: prov, MaxRounds: 5, MaxQuestions: 2}
 	turnCalls := 0
 	turn := func(out TurnOutput) (TurnInput, error) {
 		turnCalls++
@@ -243,19 +248,149 @@ func TestResolverSlugify(t *testing.T) {
 
 func TestIsQuestion(t *testing.T) {
 	cases := []struct {
+		name string
 		in   string
 		want bool
 	}{
-		{"hello?", true},
-		{"hello?  ", true},
-		{"hello.\n", false},
-		{"<question>foo</question>", true},
-		{"", false},
-		{"What's up?", true},
+		// Regression: short question marks at the end are still
+		// treated as questions.
+		{"short, trims whitespace", "hello?", true},
+		{"short, trailing ws", "hello?  ", true},
+		{"short, no question mark", "hello.\n", false},
+		{"explicit question tag", "<question>foo</question>", true},
+		{"empty", "", false},
+		{"short what's up", "What's up?", true},
+		// New behaviour (over-asking fix): only treat as a
+		// question when the response is short. Long explanations
+		// with a rhetorical "Ready to proceed?" are not
+		// questions — the LLM is signalling readiness, not
+		// asking the user to type.
+		{
+			name: "long response ending with ? is not a question",
+			in:   "I will read the current files under internal/app/goal and produce a plan. The plan will refine the goal through a multi-turn conversation. Ready to proceed?",
+			want: false,
+		},
+		{
+			name: "three-sentence short response is not a question",
+			in:   "First sentence here. Second sentence here. Third sentence ends with?",
+			want: false,
+		},
+		// New behaviour: if the response contains a <refined>
+		// block — even malformed — it is a convergence attempt,
+		// not a question. parseRefinedBlockValue will produce
+		// a corrective prompt on parse failure.
+		{
+			name: "refined block (valid) suppresses question",
+			in:   "Here you go.\n<refined>\n{\"title\":\"x\",\"slug\":\"x\"}\n</refined>\nWant to proceed?",
+			want: false,
+		},
+		{
+			name: "refined block (malformed) suppresses question",
+			in:   "I tried.\n<refined>\n{not valid json}\n</refined>\nWant me to fix?",
+			want: false,
+		},
 	}
 	for _, c := range cases {
-		if got := isQuestion(c.in); got != c.want {
-			t.Errorf("isQuestion(%q) = %v, want %v", c.in, got, c.want)
+		t.Run(c.name, func(t *testing.T) {
+			if got := isQuestion(c.in); got != c.want {
+				t.Errorf("isQuestion(%q) = %v, want %v", c.in, got, c.want)
+			}
+		})
+	}
+}
+
+// TestResolverLimitsQuestions is the regression test for the
+// over-asking bug: with the default cap (1), a chatty LLM that
+// emits three question-shaped responses in a row should be
+// allowed to ask the user ONCE, and the next two should be
+// silently downgraded to "continue" prompts. The resolver
+// converges when the LLM finally emits a <refined> block on
+// turn 4.
+func TestResolverLimitsQuestions(t *testing.T) {
+	ctx := context.Background()
+	refined := "<refined>\n{\"title\":\"x\",\"slug\":\"x\"}\n</refined>"
+	prov := newSequencedProvider(nil,
+		agentv2.Result{Text: "What file?"}, // turn 1: question → user asked
+		agentv2.Result{Text: "Any constraints?"}, // turn 2: would be a question but silenced
+		agentv2.Result{Text: "Which scope?"},     // turn 3: also silenced
+		agentv2.Result{Text: refined},            // turn 4: converges
+	)
+	r := &Resolver{Provider: prov, MaxRounds: 5}
+
+	turnCalls := 0
+	userQuestions := 0
+	turn := func(out TurnOutput) (TurnInput, error) {
+		turnCalls++
+		if out.NeedsUserInput {
+			userQuestions++
+		} else {
+			// Silenced questions are still surfaced to
+			// the callback so the TUI can render the
+			// orchestrator's text in the timeline; the
+			// callback is expected to NOT block on input
+			// in that case. We return a sentinel
+			// "continue" message so the LLM is forced
+			// to converge.
+			return TurnInput{UserMessage: ""}, nil
 		}
+		return TurnInput{UserMessage: "see foo.go"}, nil
+	}
+	summary, turns, err := r.Refine(ctx, "fix the bug", nil, turn)
+	if err != nil {
+		t.Fatalf("Refine: %v", err)
+	}
+	if summary == nil || summary.Title != "x" {
+		t.Fatalf("summary = %+v, want title=x", summary)
+	}
+	if turns != 4 {
+		t.Errorf("turns = %d, want 4", turns)
+	}
+	// The user was asked exactly once (turn 1). Turns 2 and 3
+	// were silenced — the LLM tried to ask, the resolver
+	// downgraded to a continue sentinel, no second/third
+	// user-visible question.
+	if userQuestions != 1 {
+		t.Errorf("user-visible questions = %d, want 1 (only the first question should reach the user)", userQuestions)
+	}
+}
+
+// TestResolverRePromptsOnMalformedRefinedBlock is the regression
+// test for the "<refined>{bad json}</refined>" bug: when the LLM
+// signals convergence with a malformed block, the resolver must
+// push the JSON error back as a corrective ContinuePrompt
+// instead of treating the response as a regular turn (and
+// potentially asking the user a question).
+func TestResolverRePromptsOnMalformedRefinedBlock(t *testing.T) {
+	ctx := context.Background()
+	prov := newSequencedProvider(nil,
+		agentv2.Result{Text: "<refined>\n{not valid json}\n</refined>"},  // turn 1: malformed
+		agentv2.Result{Text: "<refined>\n{\"title\":\"x\",\"slug\":\"x\"}\n</refined>"}, // turn 2: fixed
+	)
+	rec := &recordingProvider{scriptedProvider: prov}
+	r := &Resolver{Provider: rec, MaxRounds: 5}
+
+	turnCalls := 0
+	turn := func(out TurnOutput) (TurnInput, error) {
+		turnCalls++
+		// Critical: the user must NOT be asked on turn 1.
+		// The LLM tried to converge; we should send a
+		// corrective prompt instead.
+		if out.NeedsUserInput {
+			t.Errorf("turn %d: NeedsUserInput = true, want false (malformed <refined> must not become a user question)", turnCalls)
+		}
+		return TurnInput{UserMessage: ""}, nil
+	}
+	if _, _, err := r.Refine(ctx, "fix the bug", nil, turn); err != nil {
+		t.Fatalf("Refine: %v", err)
+	}
+	if turnCalls != 0 {
+		t.Errorf("turn callback called %d times, want 0 (no user-visible questions on a malformed-refined turn)", turnCalls)
+	}
+	// Verify the corrective prompt was sent on turn 2.
+	if len(rec.captured) < 2 {
+		t.Fatalf("expected 2 provider calls, got %d", len(rec.captured))
+	}
+	if !strings.Contains(rec.captured[1].ContinuePrompt, "invalid JSON") {
+		t.Errorf("turn 2 ContinuePrompt = %q, want it to mention 'invalid JSON'", rec.captured[1].ContinuePrompt)
 	}
 }

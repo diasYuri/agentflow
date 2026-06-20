@@ -26,9 +26,26 @@ type Resolver struct {
 	Sink agentv2.Sink
 	// MaxRounds caps the conversation. Zero means default.
 	MaxRounds int
+	// MaxQuestions caps how many turns the LLM is allowed to
+	// pose a real question to the user. Zero means default (1).
+	// Once the cap is reached, isQuestion's verdict is
+	// overridden to false and the next turn is driven by a
+	// "continue" sentinel — the LLM is forced to converge (or
+	// to ask again, in which case it is silenced again until
+	// MaxRounds is reached). This is the over-asking guard:
+	// without it, a chatty orchestrator can ask 3-4 questions
+	// in a row for a goal that was clear on turn 1.
+	MaxQuestions int
+	// OnTurn, when non-nil, is invoked at three points per turn
+	// (kind is "ask" before turn(), "reply" after turn() returns,
+	// "converged" once parseRefinedBlock matches). The orchestrator
+	// installs a closure that translates these into observer.Event
+	// values. Nil is a no-op.
+	OnTurn func(turn int, kind, text string)
 }
 
 const defaultMaxRefineRounds = 5
+const defaultMaxRefineQuestions = 1
 
 // continueSentinel is sent in place of an empty user message on
 // resumed turns so the v2 adapters — which reject requests with
@@ -86,6 +103,7 @@ func (r *Resolver) Refine(
 
 	var session *agentv2.Session
 	turns := 0
+	questionsAsked := 0
 	var userReply string
 
 	for {
@@ -133,17 +151,40 @@ func (r *Resolver) Refine(
 
 		// 1. Look for the <refined> block. If present, parse
 		//    and return. This is the "ready to generate"
-		//    signal.
-		if summary, ok := parseRefinedBlock(text); ok {
+		//    signal. If the regex matched but the JSON
+		//    failed, push a corrective ContinuePrompt back
+		//    to the LLM instead of treating the response as
+		//    a regular turn — the LLM signalled convergence,
+		//    we should help it converge.
+		if summary, err := parseRefinedBlockValue(text); err != nil {
+			userReply = "your previous <refined> block had invalid JSON: " + err.Error() +
+				". Fix the JSON and re-emit the <refined> block."
+			continue
+		} else if summary != nil {
+			if r.OnTurn != nil {
+				r.OnTurn(turns, "converged", "")
+			}
 			summary.Rounds = turns
 			return summary, turns, nil
 		}
 
 		// 2. Otherwise, present the response to the user.
 		//    The callback decides whether to ask for input.
+		//    If the LLM is asking a question but we have
+		//    already burned the question budget, downgrade
+		//    to a non-question and let the LLM think again.
+		needs := isQuestion(text)
+		silenced := false
+		if needs && r.maxQuestions() > 0 && questionsAsked >= r.maxQuestions() {
+			needs = false
+			silenced = true
+		}
 		out := TurnOutput{
 			Text:           text,
-			NeedsUserInput: isQuestion(text),
+			NeedsUserInput: needs,
+		}
+		if r.OnTurn != nil {
+			r.OnTurn(turns, "ask", text)
 		}
 		in, err := turn(out)
 		if err != nil {
@@ -151,6 +192,27 @@ func (r *Resolver) Refine(
 		}
 		if in.Done {
 			return nil, turns, fmt.Errorf("resolver: user cancelled the conversation")
+		}
+		if r.OnTurn != nil {
+			r.OnTurn(turns, "reply", in.UserMessage)
+		}
+		if out.NeedsUserInput {
+			// We actually presented the question to the
+			// user (silenced=false) and got a reply. Count
+			// it. If the callback did not provide a reply
+			// (e.g. --yes auto-accept, or a buggy stub) we
+			// still count the question — the budget only
+			// governs "user-visible questions asked".
+			questionsAsked++
+		}
+		if silenced {
+			// The LLM wanted to ask but we already burned
+			// the question budget. Loop with a sentinel so
+			// the LLM is forced to either converge or ask
+			// again (in which case it will be silenced
+			// again until MaxRounds).
+			userReply = continueSentinel
+			continue
 		}
 		if !out.NeedsUserInput && in.UserMessage == "" {
 			// Non-question response and the callback did not
@@ -169,15 +231,46 @@ func (r *Resolver) Refine(
 // ProviderName returns the provider name used in agentv2.Request.
 func (r *Resolver) ProviderName() string { return "goal-resolver" }
 
+// maxQuestions returns the effective question cap. Zero (the
+// zero value of a fresh Resolver) means default; negative means
+// "no cap at all" (escape hatch for tests that need to drive a
+// long conversation).
+func (r *Resolver) maxQuestions() int {
+	if r.MaxQuestions == 0 {
+		return defaultMaxRefineQuestions
+	}
+	if r.MaxQuestions < 0 {
+		return 0
+	}
+	return r.MaxQuestions
+}
+
 // parseRefinedBlock extracts and validates the orchestrator's
 // <refined>{...}</refined> JSON block. Returns the parsed
 // RefinedSummary and true on success. On a malformed block it
 // returns (nil, false) so the caller treats the response as a
 // regular turn and continues the conversation.
+//
+// Prefer parseRefinedBlockValue when you also need the JSON error —
+// this wrapper discards it.
 func parseRefinedBlock(text string) (*corerun.RefinedSummary, bool) {
+	s, err := parseRefinedBlockValue(text)
+	if err != nil || s == nil {
+		return nil, false
+	}
+	return s, true
+}
+
+// parseRefinedBlockValue returns the parsed RefinedSummary, nil
+// if the regex did not match, or an error if the matched block's
+// JSON failed to unmarshal. The Resolver uses the error to push
+// a corrective ContinuePrompt back to the LLM instead of
+// silently treating a malformed <refined> tag as "no block" —
+// which was the source of the over-asking bug.
+func parseRefinedBlockValue(text string) (*corerun.RefinedSummary, error) {
 	m := refinedBlock.FindStringSubmatch(text)
 	if len(m) < 2 {
-		return nil, false
+		return nil, nil
 	}
 	var raw struct {
 		Title              string   `json:"title"`
@@ -187,7 +280,7 @@ func parseRefinedBlock(text string) (*corerun.RefinedSummary, bool) {
 		AcceptanceCriteria []string `json:"acceptance_criteria"`
 	}
 	if err := json.Unmarshal([]byte(m[1]), &raw); err != nil {
-		return nil, false
+		return nil, fmt.Errorf("refined block JSON: %w", err)
 	}
 	title := strings.TrimSpace(raw.Title)
 	if title == "" {
@@ -203,22 +296,53 @@ func parseRefinedBlock(text string) (*corerun.RefinedSummary, bool) {
 		Scope:              strings.TrimSpace(raw.Scope),
 		Assumptions:        raw.Assumptions,
 		AcceptanceCriteria: raw.AcceptanceCriteria,
-	}, true
+	}, nil
 }
 
 // isQuestion is a lightweight heuristic for "the orchestrator is
-// asking the user a question". It is intentionally simple: end
-// with a question mark (after trimming) OR contain a "<question>"
-// tag. A full NLU pass is out of scope.
+// asking the user a question". It is intentionally conservative —
+// over-asking the user is worse than a missed clarification, and
+// most LLM responses are explanations with a rhetorical "?" at the
+// end. The criteria, in order:
+//
+//  1. The text contains a <refined>...</refined> tag (even
+//     malformed). The LLM is signalling convergence; we treat
+//     that as a non-question and let parseRefinedBlockValue
+//     figure out the JSON.
+//  2. The text contains an explicit <question>...</question> tag
+//     — unambiguous marker.
+//  3. The text ends with "?" AND the trimmed response is short
+//     (< 280 chars) AND has at most 2 sentences. Long
+//     explanations with a rhetorical "Ready to proceed?" at the
+//     end are not questions.
+//
+// A full NLU pass is out of scope.
 func isQuestion(text string) bool {
-	trimmed := strings.TrimRight(text, " \t\n\r")
-	if strings.HasSuffix(trimmed, "?") {
-		return true
+	if refinedBlock.MatchString(text) {
+		// LLM tried to converge. parseRefinedBlockValue in
+		// the caller will produce a corrective prompt on
+		// parse failure. We do not want to also flag this
+		// as a user question — that would be over-asking.
+		return false
 	}
+	trimmed := strings.TrimRight(text, " \t\n\r")
 	if strings.Contains(trimmed, "<question>") {
 		return true
 	}
-	return false
+	if !strings.HasSuffix(trimmed, "?") {
+		return false
+	}
+	if len(trimmed) > 280 {
+		return false
+	}
+	// Two-sentence cap: a short "Which file?" is one sentence.
+	// A "Here's the plan. Want to proceed?" is two sentences
+	// and we still treat it as a question. Three or more is
+	// a paragraph and almost always a status update.
+	if strings.Count(trimmed, ".")+strings.Count(trimmed, "!") > 1 {
+		return false
+	}
+	return true
 }
 
 // slugify turns a title into a slug: lowercase, dashes instead of

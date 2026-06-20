@@ -86,6 +86,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/v1/workflows", s.handleWorkflows)
 	mux.HandleFunc("/v1/workflows/", s.handleWorkflow)
 	mux.HandleFunc("/v1/providers/health", s.handleProviderHealth)
+	mux.HandleFunc("/v1/heal-jobs", s.handleHealJobs)
 	registerDebugRoutes(mux)
 	return mux
 }
@@ -156,6 +157,32 @@ func (s *Server) handleWorkflows(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusAccepted, RunWorkflowResponse{Run: run})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+// handleHealJobs is the entry point for the self-heal
+// queue. POST enrolls a heal job (writes the on-disk
+// marker and adds it to the in-memory map). GET returns
+// the current list. The HealSupervisor consumes the
+// queue when supervised runs reach a terminal state.
+func (s *Server) handleHealJobs(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, ListHealJobsResponse{HealJobs: s.manager.ListHealJobs()})
+	case http.MethodPost:
+		var job HealJob
+		if err := json.NewDecoder(r.Body).Decode(&job); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		persisted, err := s.manager.RegisterHealJob(job)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, RegisterHealJobResponse{HealJob: persisted})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}

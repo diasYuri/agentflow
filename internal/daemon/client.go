@@ -55,6 +55,28 @@ func (c *Client) RunWorkflow(ctx context.Context, req RunWorkflowRequest) (RunWo
 	return out, err
 }
 
+// RegisterHealJob tells the daemon to enroll a heal job
+// for a completed (or failed) run. The daemon writes the
+// on-disk marker and, when the run finishes in a
+// healable terminal state, the HealSupervisor picks it
+// up and runs the heal automatically. Goal commands
+// call this after the launch RPC; the response includes
+// the persisted HealJob so the CLI can confirm the
+// daemon saw the request.
+func (c *Client) RegisterHealJob(ctx context.Context, job HealJob) (RegisterHealJobResponse, error) {
+	var out RegisterHealJobResponse
+	err := c.do(ctx, http.MethodPost, "/v1/heal-jobs", job, &out)
+	return out, err
+}
+
+// ListHealJobs returns the daemon's current heal queue.
+// Used by `agentflow heal list` and tests.
+func (c *Client) ListHealJobs(ctx context.Context) (ListHealJobsResponse, error) {
+	var out ListHealJobsResponse
+	err := c.do(ctx, http.MethodGet, "/v1/heal-jobs", nil, &out)
+	return out, err
+}
+
 func (c *Client) ListWorkflows(ctx context.Context) (ListWorkflowsResponse, error) {
 	var out ListWorkflowsResponse
 	err := c.do(ctx, http.MethodGet, "/v1/workflows", nil, &out)

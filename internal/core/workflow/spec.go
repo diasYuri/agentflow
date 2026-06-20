@@ -24,11 +24,20 @@ type WorkflowSpec struct {
 	Nodes       []NodeSpec            `json:"nodes" yaml:"nodes"`
 	Worktree    WorktreeSpec          `json:"worktree,omitempty" yaml:"worktree"`
 
-	// V2 fields (modeled, not yet executed)
-	Imports []ImportSpec                `json:"imports,omitempty" yaml:"imports"`
-	Outputs map[string]OutputSpec       `json:"outputs,omitempty" yaml:"outputs"`
-	Hooks   []HookSpec                  `json:"hooks,omitempty" yaml:"hooks"`
-	Steps   map[string]ReusableStepSpec `json:"steps,omitempty" yaml:"steps"`
+	// V2 fields (modeled, not yet executed). The YAML tags
+	// use `omitempty` so a v1 spec — even one that the
+	// orchestrator LLM mistakenly populated with empty
+	// collections like `imports: []` — round-trips through
+	// `MarshalYAML` → `yaml.Decode` without re-introducing
+	// the v2 fields as non-nil empty slices. The v1
+	// validator rejects non-nil imports/outputs/hooks/steps,
+	// so leaving them in YAML (as `[]` for nil slices) would
+	// cause the loader to see a non-nil empty slice and the
+	// use-case validator to reject the spec at launch time.
+	Imports []ImportSpec                `json:"imports,omitempty" yaml:"imports,omitempty"`
+	Outputs map[string]OutputSpec       `json:"outputs,omitempty" yaml:"outputs,omitempty"`
+	Hooks   []HookSpec                  `json:"hooks,omitempty" yaml:"hooks,omitempty"`
+	Steps   map[string]ReusableStepSpec `json:"steps,omitempty" yaml:"steps,omitempty"`
 }
 
 type ImportSpec struct {
@@ -200,10 +209,23 @@ type NodeSpec struct {
 	With      map[string]any `json:"with,omitempty" yaml:"with"`
 	Nodes     []NodeSpec     `json:"nodes,omitempty" yaml:"nodes"`
 
-	// V2 fields (modeled, not yet executed)
-	Ref     string                    `json:"ref,omitempty" yaml:"ref"`
-	Params  map[string]any            `json:"params,omitempty" yaml:"params"`
-	Outputs map[string]NodeOutputSpec `json:"outputs,omitempty" yaml:"outputs"`
+	// V2 fields (modeled, not yet executed). The YAML tags
+	// use `omitempty` because the YAML loader round-trip
+	// (`MarshalYAML` → `yaml.Decode`) does not honor
+	// `json:",omitempty"` for map fields. Without the
+	// `yaml:",omitempty"` tag, a v1 spec with `Params: nil`
+	// would serialize to `params: {}` on disk, the loader
+	// would unmarshal it back as a non-nil empty map, and
+	// the v1 validator would reject it as "node params are
+	// not supported in workflow version \"1\"". This bit
+	// the goal generator in production: LLMs commonly emit
+	// a `{nodes: [...]}` wrapper without v2 fields, but the
+	// YAML roundtrip reintroduced them as `params: {}` /
+	// `outputs: {}` on every node and the launcher's
+	// use-case validator rejected the spec.
+	Ref     string                    `json:"ref,omitempty" yaml:"ref,omitempty"`
+	Params  map[string]any            `json:"params,omitempty" yaml:"params,omitempty"`
+	Outputs map[string]NodeOutputSpec `json:"outputs,omitempty" yaml:"outputs,omitempty"`
 }
 
 type ArtifactSpec struct {

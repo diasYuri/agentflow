@@ -71,22 +71,57 @@ func wrapRPCCancel(ctx context.Context, base error, label string) error {
 }
 
 // safeBuffer wraps bytes.Buffer with a mutex so the OS pipe
-// writer and the read paths (String/Bytes) do not race.
+// writer and the read paths (String/Bytes) do not race. It also
+// caps in-memory size by dropping the oldest bytes once the
+// buffer exceeds max. Without the cap, a chatty subprocess
+// could grow stderr to GBs and pin the heap until the process
+// exits. The total number of dropped bytes is reported as a
+// leading marker on String() so callers can tell truncation
+// happened.
 type safeBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	max     int
+	dropped int
+}
+
+func newSafeBuffer(max int) *safeBuffer {
+	return &safeBuffer{max: max}
 }
 
 func (s *safeBuffer) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.buf.Write(p)
+	if s.max <= 0 {
+		_, err := s.buf.Write(p)
+		return len(p), err
+	}
+	if _, err := s.buf.Write(p); err != nil {
+		return len(p), err
+	}
+	if s.buf.Len() > s.max {
+		// Keep the most recent s.max bytes. Copy out of
+		// the old buffer so the dropped prefix becomes
+		// unreachable and the GC can reclaim the backing
+		// strings.
+		excess := s.buf.Len() - s.max
+		s.dropped += excess
+		keep := append([]byte(nil), s.buf.Bytes()[excess:]...)
+		s.buf.Reset()
+		s.buf.Write(keep)
+	}
+	return len(p), nil
 }
 
 func (s *safeBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.buf.String()
+	if s.dropped == 0 {
+		return s.buf.String()
+	}
+	// Leading marker so error messages and logs make the
+	// truncation visible without losing the recent stderr.
+	return fmt.Sprintf("...[truncated %d bytes]...\n%s", s.dropped, s.buf.String())
 }
 
 func piHandleErrorResult(handle ports.ProviderHandle, stderr *safeBuffer, err error) (ports.AgentResult, ports.ProviderHandle, error) {
@@ -147,7 +182,7 @@ func (p *Provider) RunWithHandle(ctx context.Context, req ports.AgentRequest) (p
 	if err != nil {
 		return ports.AgentResult{}, nil, ports.NewProviderError(ports.ProviderErrorProcessSpawnFailed, "pi", err)
 	}
-	stderr := &safeBuffer{}
+	stderr := newSafeBuffer(maxErrorOutputBytes)
 	cmd.Stderr = stderr
 
 	if err := cmd.Start(); err != nil {

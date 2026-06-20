@@ -101,6 +101,7 @@ type WorkflowRun struct {
 	ApprovalNodeID  string              `json:"approval_node_id,omitempty"`
 	ApprovalMessage string              `json:"approval_message,omitempty"`
 	ResumeCount     int                 `json:"resume_count,omitempty"`
+	HealAttempts    int                 `json:"heal_attempts,omitempty"`
 	CurrentStep     string              `json:"current_step,omitempty"`
 	CompletedSteps  []string            `json:"completed_steps,omitempty"`
 	PendingSteps    []string            `json:"pending_steps,omitempty"`
@@ -123,6 +124,66 @@ type WorkflowRun struct {
 
 type RunWorkflowResponse struct {
 	Run WorkflowRun `json:"run"`
+}
+
+// HealJobStatus is the lifecycle state of a heal job as
+// recorded in the on-disk marker and the manager's
+// in-memory map. Transitions:
+//
+//	pending → running → done | exhausted | abandoned
+//
+// `pending` is the initial state. `running` means the
+// supervisor has picked it up. `done` means the heal
+// converged (RunSuccess). `exhausted` means the budget
+// was used without convergence. `abandoned` is reserved
+// for explicit user cancellation (out of scope for the
+// initial cut).
+type HealJobStatus string
+
+const (
+	HealJobStatusPending   HealJobStatus = "pending"
+	HealJobStatusRunning   HealJobStatus = "running"
+	HealJobStatusDone      HealJobStatus = "done"
+	HealJobStatusExhausted HealJobStatus = "exhausted"
+	HealJobStatusAbandoned HealJobStatus = "abandoned"
+)
+
+// HealJob is the canonical DTO for the daemon-side
+// self-heal queue. The on-disk marker at
+// `<runDir>/heal.json` mirrors this shape so a daemon
+// restart can rebuild the in-memory queue by walking the
+// run dir.
+//
+// The marker is owned by the goal command (it writes the
+// initial `pending` marker before exit) and updated by
+// the HealSupervisor (atomic write via tmp + rename).
+type HealJob struct {
+	Version         int                 `json:"version"`
+	RunID           string              `json:"run_id"`
+	GoalText        string              `json:"goal_text"`
+	RefinedSummary  *corerun.RefinedSummary `json:"refined_summary,omitempty"`
+	MaxRounds       int                 `json:"max_rounds"`
+	Provider        string              `json:"provider"`
+	Model           string              `json:"model,omitempty"`
+	CreatedAt       string              `json:"created_at,omitempty"`
+	Status          HealJobStatus       `json:"status"`
+	Attempts        int                 `json:"attempts"`
+	LastAttemptedAt string              `json:"last_attempted_at,omitempty"`
+}
+
+// RegisterHealJobResponse is the body of a successful
+// POST /v1/heal-jobs. The handler writes the marker on
+// disk and returns the persisted record so the CLI can
+// confirm what the daemon is going to do.
+type RegisterHealJobResponse struct {
+	HealJob HealJob `json:"heal_job"`
+}
+
+// ListHealJobsResponse is the body of GET /v1/heal-jobs
+// (read-only inspection; not part of the initial
+// CLI-facing surface but useful for `agentflow heal list`).
+type ListHealJobsResponse struct {
+	HealJobs []HealJob `json:"heal_jobs"`
 }
 
 type ListWorkflowsResponse struct {

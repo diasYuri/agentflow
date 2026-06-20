@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"os"
-
 	"github.com/spf13/cobra"
 
 	"github.com/diasYuri/agentflow/internal/app"
@@ -48,7 +46,26 @@ func buildUseCase(opts *options) (*runworkflow.RunWorkflowUseCase, error) {
 		FakeProviderPath: opts.fakeProviderPath,
 		LogFormat:        opts.logFormat,
 		EventsJSONL:      opts.eventsJSONL,
-		EventWriter:      os.Stdout,
+		// EventWriter is intentionally nil: the stdout
+		// event sink is a line-oriented printer that
+		// would otherwise interleave raw event lines
+		// into the TUI's bubbletea pane (causing the
+		// rendering breakage the user reported). The
+		// events.jsonl file is still written; users
+		// can `tail` it manually when they need a
+		// live feed. CLI subcommands that want
+		// streaming output (e.g. the non-TUI `run`
+		// path) can opt back in by passing an
+		// explicit writer via a new option.
+		EventWriter: nil,
+		// DisableStdoutSink is belt-and-suspenders:
+		// even if a future caller accidentally sets
+		// EventWriter, the runtime won't instantiate
+		// the stdout sink. The goal TUI is the only
+		// consumer that hits this buildUseCase via
+		// the bubbletea path, so it's safe to kill
+		// the sink unconditionally here.
+		DisableStdoutSink: true,
 	})
 }
 
