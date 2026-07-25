@@ -29,7 +29,7 @@ func (e *Executor) resume(ctx context.Context, req ExecutionRequest) (Result, er
 		tag = checkpoint.Tag
 	}
 	handle, err := e.svc.Runs.CreateRun(ctx, corerun.RunMetadata{
-		RunID: checkpoint.RunID, Workflow: checkpoint.Workflow.Name, WorkflowPath: checkpoint.WorkflowPath, StartedAt: checkpoint.StartedAt, Tag: tag,
+		RunID: checkpoint.RunID, Workflow: checkpoint.Workflow.Name, WorkflowPath: checkpoint.WorkflowPath, StartedAt: checkpoint.StartedAt, Tag: tag, Workspace: checkpoint.Workspace.Normalize(),
 	})
 	if err != nil {
 		return Result{}, err
@@ -40,6 +40,7 @@ func (e *Executor) resume(ctx context.Context, req ExecutionRequest) (Result, er
 		}
 	}
 	state := newExecutionState(checkpoint.RunID, plan, checkpoint.Inputs, secrets, corerun.NewSecretMasker(secrets), checkpoint.StartedAt)
+	state.workspace = checkpoint.Workspace.Normalize()
 	state.baseWorkingDir = req.WorkingDir
 	state.workflowPath = checkpoint.WorkflowPath
 	state.pause = req.Pause

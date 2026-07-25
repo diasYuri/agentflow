@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type NodeStatus string
@@ -36,21 +37,22 @@ const (
 type PauseReason string
 
 const (
-	PauseReasonManual           PauseReason = "manual"
-	PauseReasonPauseWhenFail    PauseReason = "pause_when_fail"
-	PauseReasonWorktreeMerge    PauseReason = "worktree_merge"
+	PauseReasonManual            PauseReason = "manual"
+	PauseReasonPauseWhenFail     PauseReason = "pause_when_fail"
+	PauseReasonWorktreeMerge     PauseReason = "worktree_merge"
 	PauseReasonUnhealthyProvider PauseReason = "unhealthy_provider"
 )
 
 type Event struct {
-	Timestamp  time.Time      `json:"ts"`
-	RunID      string         `json:"run_id"`
-	Type       string         `json:"type"`
-	NodeID     string         `json:"node_id,omitempty"`
-	InstanceID string         `json:"instance_id,omitempty"`
-	Path       []string       `json:"path,omitempty"`
-	Attempt    int            `json:"attempt,omitempty"`
-	Data       map[string]any `json:"data,omitempty"`
+	Timestamp  time.Time             `json:"ts"`
+	RunID      string                `json:"run_id"`
+	Type       string                `json:"type"`
+	NodeID     string                `json:"node_id,omitempty"`
+	InstanceID string                `json:"instance_id,omitempty"`
+	Path       []string              `json:"path,omitempty"`
+	Attempt    int                   `json:"attempt,omitempty"`
+	Data       map[string]any        `json:"data,omitempty"`
+	Workspace  coreworkspace.Context `json:"workspace,omitempty"`
 }
 
 type ArtifactRef struct {
@@ -79,12 +81,13 @@ type NodeResult struct {
 }
 
 type RunMetadata struct {
-	RunID        string    `json:"run_id"`
-	Workflow     string    `json:"workflow"`
-	WorkflowPath string    `json:"workflow_path"`
-	StartedAt    time.Time `json:"started_at"`
-	OutputDir    string    `json:"output_dir"`
-	Tag          string    `json:"tag,omitempty"`
+	RunID        string                `json:"run_id"`
+	Workflow     string                `json:"workflow"`
+	WorkflowPath string                `json:"workflow_path"`
+	StartedAt    time.Time             `json:"started_at"`
+	OutputDir    string                `json:"output_dir"`
+	Tag          string                `json:"tag,omitempty"`
+	Workspace    coreworkspace.Context `json:"workspace"`
 
 	// Source identifies how the run was created (file-loaded vs goal-
 	// generated). Empty means SourceWorkflow. See source.go.
@@ -196,6 +199,7 @@ type Summary struct {
 	Timeline      []TimelineEntry       `json:"timeline,omitempty"`
 	ArtifactCount int                   `json:"artifact_count"`
 	FirstError    string                `json:"first_error,omitempty"`
+	Workspace     coreworkspace.Context `json:"workspace"`
 }
 
 type CheckpointMetrics struct {
@@ -333,4 +337,5 @@ type Checkpoint struct {
 	Nodes        map[string]NodeResult `json:"nodes,omitempty"`
 	Worktree     *WorktreeCheckpoint   `json:"worktree,omitempty"`
 	Approval     *ApprovalCheckpoint   `json:"approval,omitempty"`
+	Workspace    coreworkspace.Context `json:"workspace"`
 }

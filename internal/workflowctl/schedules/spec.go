@@ -13,6 +13,9 @@ import (
 
 // SpecParams holds all fields needed to build a schedule specification.
 type SpecParams struct {
+	WorkspaceID    string
+	ProjectID      string
+	ProjectName    string
 	WorkflowRef    string
 	WorkingDir     string
 	Cron           string
@@ -34,6 +37,9 @@ func BuildSpec(params SpecParams) (app.Schedule, error) {
 	now := time.Now().UTC()
 	schedule := app.Schedule{
 		ID:             NewID(),
+		WorkspaceID:    strings.TrimSpace(params.WorkspaceID),
+		ProjectID:      strings.TrimSpace(params.ProjectID),
+		ProjectName:    strings.TrimSpace(params.ProjectName),
 		WorkflowRef:    params.WorkflowRef,
 		Inputs:         params.Inputs,
 		Vars:           params.Vars,
@@ -89,6 +95,12 @@ func RunArgs(schedule app.Schedule) ([]string, error) {
 	}
 	if schedule.Tag != "" {
 		args = append(args, "--tag", schedule.Tag)
+	}
+	if schedule.WorkspaceID != "" && schedule.WorkspaceID != "default" {
+		args = append(args, "--workspace", schedule.WorkspaceID)
+	}
+	if schedule.ProjectName != "" {
+		args = append(args, "--project", schedule.ProjectName)
 	}
 	if schedule.WorkingDir != "" {
 		args = append(args, "--working-dir", schedule.WorkingDir)

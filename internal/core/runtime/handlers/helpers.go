@@ -14,6 +14,7 @@ import (
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type Services struct {
@@ -41,6 +42,7 @@ type Options struct {
 	Vars           map[string]any
 	MaxConcurrency int
 	WorkingDir     string
+	Workspace      coreworkspace.Context
 	DryRun         bool
 	Pause          PauseSignaller
 	Tag            string
@@ -91,40 +93,23 @@ type Result struct {
 }
 
 type ExecutionRequest struct {
-	RunID                string
-	ResumeRunID          string
-	WorkflowSourcePath   string
-	Plan                 coreworkflow.ExecutionPlan
-	Inputs               map[string]any
-	WorkingDir           string
-	Pause                PauseSignaller
-	Tag                  string
-	Source               corerun.RunSource
-	GoalText             string
-	RefinedGoal          *corerun.RefinedSummary
+	RunID                 string
+	ResumeRunID           string
+	WorkflowSourcePath    string
+	Plan                  coreworkflow.ExecutionPlan
+	Inputs                map[string]any
+	WorkingDir            string
+	Workspace             coreworkspace.Context
+	Pause                 PauseSignaller
+	Tag                   string
+	Source                corerun.RunSource
+	GoalText              string
+	RefinedGoal           *corerun.RefinedSummary
 	GeneratedWorkflowPath string
 }
 
 func ResolveInputs(spec coreworkflow.WorkflowSpec, provided map[string]any) (map[string]any, error) {
-	resolved := map[string]any{}
-	for name, input := range spec.Inputs {
-		value, ok := provided[name]
-		if !ok {
-			value = input.Default
-		}
-		if value == nil && input.Required {
-			return nil, fmt.Errorf("input %q is required", name)
-		}
-		if value != nil {
-			resolved[name] = value
-		}
-	}
-	for name, value := range provided {
-		if _, declared := spec.Inputs[name]; !declared {
-			resolved[name] = value
-		}
-	}
-	return resolved, nil
+	return coreworkflow.ResolveInputs(spec, provided)
 }
 
 func ApplyWorkflowOverrides(spec *coreworkflow.WorkflowSpec, opts Options) {

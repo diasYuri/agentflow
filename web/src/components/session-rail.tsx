@@ -6,16 +6,23 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 export function SessionRail() {
-	const { selectedProject, sidebarOpen, setSelectedSession } = useStore();
+	const {
+		selectedWorkspace,
+		selectedProject,
+		sidebarOpen,
+		setSelectedSession,
+	} = useStore();
 	const params = useParams();
 	const projectName = params.name ?? selectedProject;
 	const activeSession = params.id ?? null;
 	const [filter, setFilter] = useState("");
 
 	const { data: sessions = [] } = useQuery({
-		queryKey: ["sessions", projectName],
+		queryKey: ["sessions", selectedWorkspace, projectName],
 		queryFn: () =>
-			projectName ? api.projects.sessions(projectName) : api.sessions.list(),
+			projectName
+				? api.projects.sessions(selectedWorkspace, projectName)
+				: api.sessions.list(selectedWorkspace),
 		enabled: !!projectName || selectedProject === null,
 	});
 

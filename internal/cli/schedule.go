@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,8 +36,8 @@ func newWorkflowScheduleCommand(opts *options) *cobra.Command {
 	}
 	cmd.AddCommand(
 		newWorkflowScheduleAddCommand(opts),
-		newWorkflowScheduleListCommand(),
-		newWorkflowScheduleRemoveCommand(),
+		newWorkflowScheduleListCommand(opts),
+		newWorkflowScheduleRemoveCommand(opts),
 		newWorkflowScheduleTickCommand(),
 	)
 	return cmd
@@ -98,14 +99,19 @@ func newWorkflowScheduleAddCommand(opts *options) *cobra.Command {
 	return cmd
 }
 
-func newWorkflowScheduleListCommand() *cobra.Command {
+func newWorkflowScheduleListCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	var outputFormat string
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List configured workflow schedules",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			schedules, err := newScheduleRegistry().List()
+			scope, err := resolveWorkspaceContext(cmd.Context(), opts)
+			if err != nil {
+				return err
+			}
+			schedules, err := newScheduleRegistry().ListWorkspace(string(scope.WorkspaceID))
 			if err != nil {
 				return err
 			}
@@ -116,7 +122,8 @@ func newWorkflowScheduleListCommand() *cobra.Command {
 	return cmd
 }
 
-func newWorkflowScheduleRemoveCommand() *cobra.Command {
+func newWorkflowScheduleRemoveCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	cmd := &cobra.Command{
 		Use:   "remove <id>",
 		Short: "Remove a workflow schedule",
@@ -126,6 +133,13 @@ func newWorkflowScheduleRemoveCommand() *cobra.Command {
 			schedule, err := registry.Get(args[0])
 			if err != nil {
 				return err
+			}
+			scope, err := resolveWorkspaceContext(cmd.Context(), opts)
+			if err != nil {
+				return err
+			}
+			if schedule.WorkspaceID != string(scope.WorkspaceID) {
+				return fmt.Errorf("schedule %q not found", args[0])
 			}
 			if err := registry.Remove(args[0]); err != nil {
 				return err
@@ -190,7 +204,14 @@ func renderWorkflowSchedules(w io.Writer, schedules []app.Schedule, format strin
 }
 
 func buildScheduleSpec(workflowRef, workingDir, cronExpr, every string, inputs, vars map[string]any, opts *options) (app.Schedule, error) {
+	scope, err := resolveWorkspaceContext(context.Background(), opts)
+	if err != nil {
+		return app.Schedule{}, err
+	}
 	return schedules.BuildSpec(schedules.SpecParams{
+		WorkspaceID:    string(scope.WorkspaceID),
+		ProjectID:      string(scope.ProjectID),
+		ProjectName:    scope.ProjectName,
 		WorkflowRef:    workflowRef,
 		WorkingDir:     workingDir,
 		Cron:           cronExpr,
@@ -234,6 +255,7 @@ func resolveScheduledWorkflowRef(cmd *cobra.Command, workflowRef string, opts *o
 func scheduleLines(schedule app.Schedule) [][2]string {
 	lines := [][2]string{
 		{"id", schedule.ID},
+		{"workspace", schedule.WorkspaceID},
 		{"type", schedule.ScheduleType},
 		{"workflow", baseNameOrPath(schedule.WorkflowRef)},
 		{"spec", scheduleSpecLabel(schedule)},

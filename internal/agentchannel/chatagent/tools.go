@@ -10,7 +10,6 @@ import (
 
 	"github.com/diasYuri/agentflow/internal/app"
 	"github.com/diasYuri/agentflow/internal/core/ports"
-	"github.com/diasYuri/agentflow/internal/core/runtime/handlers"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
 	"github.com/diasYuri/agentflow/internal/daemon"
 	"github.com/diasYuri/agentflow/internal/workflowctl/definitions"
@@ -292,7 +291,7 @@ func newRunWorkflowTool(env *ToolEnvironment) Tool {
 		if def, ok, err := loadWorkflowDefinitionForTool(ctx, env, ref); err != nil {
 			return nil, err
 		} else if ok {
-			resolvedInputs, err = handlers.ResolveInputs(def.Spec, in.Inputs)
+			resolvedInputs, err = workflow.ResolveInputs(def.Spec, in.Inputs)
 			if err != nil {
 				return nil, fmt.Errorf("run workflow %s: %w", ref, err)
 			}

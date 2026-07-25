@@ -17,6 +17,7 @@ import type {
 	WorkflowNodeResult,
 	WorkflowRun,
 	WorkflowTimelineEntry,
+	Workspace,
 } from "@/types";
 import { getToken } from "./utils";
 
@@ -24,6 +25,8 @@ function headers(): Record<string, string> {
 	const t = getToken();
 	return {
 		"Content-Type": "application/json",
+		"X-AgentFlow-Workspace":
+			localStorage.getItem("agentflow_workspace") ?? "default",
 		...(t ? { Authorization: `Bearer ${t}` } : {}),
 	};
 }
@@ -52,32 +55,45 @@ export const api = {
 	health: () => fetchJSON<HealthResponse>("/api/v1/health"),
 	settings: () => fetchJSON<SettingsResponse>("/api/v1/settings"),
 
-	projects: {
+	workspaces: {
 		list: () =>
-			fetchJSON<{ projects: Project[] | null }>("/api/v1/projects").then((r) =>
-				arrayOrEmpty(r.projects),
+			fetchJSON<{ workspaces: Workspace[] | null }>("/api/v1/workspaces").then(
+				(r) => arrayOrEmpty(r.workspaces),
 			),
-		create: (body: { name: string; path: string }) =>
-			fetchJSON<Project>("/api/v1/projects", {
-				method: "POST",
-				body: JSON.stringify(body),
-			}),
+	},
+
+	projects: {
+		list: (workspace = "default") =>
+			fetchJSON<{ projects: Project[] | null }>(
+				`/api/v1/workspaces/${encodeURIComponent(workspace)}/projects`,
+			).then((r) => arrayOrEmpty(r.projects)),
+		create: (workspace: string, body: { name: string; path: string }) =>
+			fetchJSON<Project>(
+				`/api/v1/workspaces/${encodeURIComponent(workspace)}/projects`,
+				{
+					method: "POST",
+					body: JSON.stringify(body),
+				},
+			),
 		pickFolder: () =>
 			fetchJSON<PickFolderResponse>("/api/v1/projects/pick-folder", {
 				method: "POST",
 			}),
-		get: (name: string) =>
-			fetchJSON<Project>(`/api/v1/projects/${encodeURIComponent(name)}`),
-		sessions: (name: string) =>
+		get: (workspace: string, name: string) =>
+			fetchJSON<Project>(
+				`/api/v1/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(name)}`,
+			),
+		sessions: (workspace: string, name: string) =>
 			fetchJSON<{ sessions: Session[] | null }>(
-				`/api/v1/projects/${encodeURIComponent(name)}/sessions`,
+				`/api/v1/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(name)}/sessions`,
 			).then((r) => arrayOrEmpty(r.sessions)),
 		createSession: (
+			workspace: string,
 			name: string,
 			body: { title?: string; provider?: string; model?: string },
 		) =>
 			fetchJSON<Session>(
-				`/api/v1/projects/${encodeURIComponent(name)}/sessions`,
+				`/api/v1/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(name)}/sessions`,
 				{
 					method: "POST",
 					body: JSON.stringify(body),
@@ -86,10 +102,11 @@ export const api = {
 	},
 
 	sessions: {
-		list: (project?: string) => {
-			const q = project ? `?project=${encodeURIComponent(project)}` : "";
+		list: (workspace = "default", project?: string) => {
+			const params = new URLSearchParams({ workspace });
+			if (project) params.set("project", project);
 			return fetchJSON<{ sessions: Session[] | null }>(
-				`/api/v1/sessions${q}`,
+				`/api/v1/sessions?${params.toString()}`,
 			).then((r) => arrayOrEmpty(r.sessions));
 		},
 		get: (id: string) => fetchJSON<Session>(`/api/v1/sessions/${id}`),
@@ -212,9 +229,11 @@ export const api = {
 				method: "POST",
 				body: JSON.stringify(body),
 			}).then((r) => r.run),
-		list: () =>
+		list: (workspace = "default") =>
 			fetchJSON<{ runs: WorkflowRun[] | null }>("/api/v1/workflows").then((r) =>
-				arrayOrEmpty(r.runs),
+				arrayOrEmpty(r.runs).filter(
+					(run) => (run.workspace_id || "default") === workspace,
+				),
 			),
 		get: (runId: string) =>
 			fetchJSON<{ run: WorkflowRun }>(

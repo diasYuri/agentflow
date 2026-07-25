@@ -14,10 +14,11 @@ import (
 	"github.com/thejerf/suture/v4"
 
 	yamlrepo "github.com/diasYuri/agentflow/internal/adapters/yaml"
-	"github.com/diasYuri/agentflow/internal/app"
+	"github.com/diasYuri/agentflow/internal/bootstrap"
 	"github.com/diasYuri/agentflow/internal/core/ports"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type serviceAdder interface {
@@ -174,8 +175,17 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 		return WorkflowRun{}, fmt.Errorf("workflow ref is required")
 	}
 	now := time.Now()
-	runRoot := firstNonEmpty(req.RunRoot, req.OutputDir, m.cfg.RunRoot)
 	effectiveReq := req
+	if strings.TrimSpace(effectiveReq.WorkspaceID) == "" {
+		effectiveReq.WorkspaceID = string(coreworkspace.DefaultWorkspaceID)
+	}
+	runRoot := firstNonEmpty(req.RunRoot, req.OutputDir)
+	if runRoot == "" {
+		runRoot = m.cfg.RunRoot
+		if effectiveReq.WorkspaceID != string(coreworkspace.DefaultWorkspaceID) {
+			runRoot = filepath.Join(filepath.Dir(m.cfg.RunRoot), "workspaces", effectiveReq.WorkspaceID, "runs")
+		}
+	}
 	if effectiveReq.RunRoot == "" {
 		effectiveReq.RunRoot = runRoot
 	}
@@ -191,16 +201,19 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 		runDir = filepath.Join(runRoot, sub, runID)
 	}
 	run := WorkflowRun{
-		ID:        runID,
-		Workflow:  req.WorkflowRef,
-		RunDir:    runDir,
-		Status:    corerun.RunQueued,
-		StartedAt: now,
-		Tag:       req.Tag,
-		Priority:  req.Priority,
-		QueuedAt:  now,
-		Source:    source,
-		Request:   &storedReq,
+		ID:          runID,
+		WorkspaceID: effectiveReq.WorkspaceID,
+		ProjectID:   effectiveReq.ProjectID,
+		ProjectName: effectiveReq.ProjectName,
+		Workflow:    req.WorkflowRef,
+		RunDir:      runDir,
+		Status:      corerun.RunQueued,
+		StartedAt:   now,
+		Tag:         req.Tag,
+		Priority:    req.Priority,
+		QueuedAt:    now,
+		Source:      source,
+		Request:     &storedReq,
 	}
 	providers := m.providersUsedByWorkflow(context.Background(), req.WorkflowRef)
 	unhealthy := m.unhealthyProviders(providers)
@@ -305,7 +318,7 @@ func (m *Manager) startRunLocked(runID string) {
 	}
 	req := *record.run.Request
 	runRoot := firstNonEmpty(req.RunRoot, req.OutputDir, m.cfg.RunRoot)
-	uc, err := app.NewRunWorkflowUseCase(app.RuntimeOptions{
+	uc, err := bootstrap.NewRunWorkflowUseCase(bootstrap.RuntimeOptions{
 		CodexPath:        firstNonEmpty(req.CodexPath, m.cfg.CodexPath, os.Getenv("AGENTFLOW_CODEX_PATH")),
 		ClaudePath:       firstNonEmpty(req.ClaudePath, m.cfg.ClaudePath, os.Getenv("AGENTFLOW_CLAUDE_PATH")),
 		PiPath:           firstNonEmpty(req.PiPath, m.cfg.PiPath, os.Getenv("AGENTFLOW_PI_PATH")),

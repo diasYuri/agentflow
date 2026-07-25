@@ -17,6 +17,7 @@ import (
 	"github.com/diasYuri/agentflow/internal/agentchannel/persistence"
 	"github.com/diasYuri/agentflow/internal/agentchannel/session"
 	"github.com/diasYuri/agentflow/internal/app"
+	"github.com/diasYuri/agentflow/internal/bootstrap"
 	"github.com/diasYuri/agentflow/internal/daemon"
 	"github.com/diasYuri/agentflow/internal/web/api"
 	"github.com/diasYuri/agentflow/internal/web/settings"
@@ -150,6 +151,11 @@ func (c *Command) openAPI(ctx context.Context) error {
 	if projects == nil {
 		projects = app.NewProjectRegistry(nil)
 	}
+	workspaces, err := bootstrap.NewWorkspaceService(c.Settings.Paths.Root)
+	if err != nil {
+		_ = db.Close()
+		return fmt.Errorf("open workspace service: %w", err)
+	}
 	broker := events.NewBroker(64)
 	daemonClient := daemon.NewClient(c.Settings.Paths.DaemonSocket)
 	agent, agentTimeout, fallbackReason := buildChatAgent(c.Settings.ChatAgent)
@@ -167,6 +173,7 @@ func (c *Command) openAPI(ctx context.Context) error {
 	svc, err := api.NewService(api.Options{
 		DB:                    db,
 		Projects:              projects,
+		Workspaces:            workspaces,
 		Broker:                broker,
 		Logger:                c.Logger,
 		WorkflowDefinitions:   daemonClient,

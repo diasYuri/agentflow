@@ -20,6 +20,7 @@ import (
 	"github.com/diasYuri/agentflow/internal/agentchannel/persistence"
 	"github.com/diasYuri/agentflow/internal/agentchannel/session"
 	"github.com/diasYuri/agentflow/internal/app"
+	workspaceapp "github.com/diasYuri/agentflow/internal/app/workspace"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
 	"github.com/diasYuri/agentflow/internal/daemon"
 )
@@ -31,6 +32,7 @@ type Service struct {
 	Diagnostics           *diagnostics.Recorder
 	Broker                *events.Broker
 	Projects              session.ProjectResolver
+	Workspaces            *workspaceapp.Service
 	FolderPicker          FolderPicker
 	WorkflowDefinitions   WorkflowDefinitionClient
 	WorkflowRuns          WorkflowRunClient
@@ -47,6 +49,7 @@ type Service struct {
 type Options struct {
 	DB                    *persistence.DB
 	Projects              session.ProjectResolver
+	Workspaces            *workspaceapp.Service
 	Broker                *events.Broker
 	Policy                diagnostics.RedactionPolicy
 	FolderPicker          FolderPicker
@@ -113,7 +116,7 @@ func NewService(opts Options) (*Service, error) {
 	if policy.MaxValueBytes == 0 && len(policy.SecretKeySubstrings) == 0 && len(policy.SecretValuePatterns) == 0 {
 		policy = diagnostics.DefaultPolicy()
 	}
-	sessions, err := session.NewSessions(session.Options{DB: opts.DB, Projects: opts.Projects})
+	sessions, err := session.NewSessions(session.Options{DB: opts.DB, Projects: opts.Projects, Workspaces: opts.Workspaces})
 	if err != nil {
 		return nil, err
 	}
@@ -156,6 +159,7 @@ func NewService(opts Options) (*Service, error) {
 		Diagnostics:           rec,
 		Broker:                opts.Broker,
 		Projects:              opts.Projects,
+		Workspaces:            opts.Workspaces,
 		FolderPicker:          opts.FolderPicker,
 		WorkflowDefinitions:   opts.WorkflowDefinitions,
 		WorkflowRuns:          opts.WorkflowRuns,
@@ -174,6 +178,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/projects", s.handleProjects)
 	mux.HandleFunc("/api/v1/projects/pick-folder", s.handlePickProjectFolder)
 	mux.HandleFunc("/api/v1/projects/", s.handleProjectChild)
+	mux.HandleFunc("/api/v1/workspaces", s.handleWorkspaces)
+	mux.HandleFunc("/api/v1/workspaces/", s.handleWorkspaceChild)
 	mux.HandleFunc("/api/v1/workflow-definitions", s.handleWorkflowDefinitions)
 	mux.HandleFunc("/api/v1/workflow-definitions/", s.handleWorkflowDefinition)
 	mux.HandleFunc("/api/v1/workflows", s.handleWorkflowRuns)

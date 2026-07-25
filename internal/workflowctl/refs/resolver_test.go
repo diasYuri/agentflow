@@ -4,15 +4,15 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/diasYuri/agentflow/internal/app"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type fakeProjectResolver struct {
-	project app.Project
+	project coreworkspace.Project
 	err     error
 }
 
-func (f *fakeProjectResolver) Resolve(name string) (app.Project, error) {
+func (f *fakeProjectResolver) Resolve(name string) (coreworkspace.Project, error) {
 	return f.project, f.err
 }
 

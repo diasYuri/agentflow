@@ -9,8 +9,8 @@ import (
 
 	"github.com/diasYuri/agentflow/internal/core/run"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
-	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
+	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
 )
 
 // Launcher hands a generated workflow.Spec to the regular
@@ -132,15 +132,16 @@ func (l *Launcher) Launch(
 	}
 
 	opts := runworkflow.RunOptions{
-		WorkflowRef:          specPath,
-		RunID:                runID,
-		Inputs:               req.Inputs,
-		Vars:                 req.Vars,
-		WorkingDir:           req.WorkingDir,
-		Tag:                  tag,
-		Source:               corerun.SourceGoal,
-		GoalText:             req.Goal,
-		RefinedGoal:          refined,
+		WorkflowRef:           specPath,
+		RunID:                 runID,
+		Inputs:                req.Inputs,
+		Vars:                  req.Vars,
+		WorkingDir:            req.WorkingDir,
+		Workspace:             req.Workspace,
+		Tag:                   tag,
+		Source:                corerun.SourceGoal,
+		GoalText:              req.Goal,
+		RefinedGoal:           refined,
 		GeneratedWorkflowPath: specPath,
 	}
 

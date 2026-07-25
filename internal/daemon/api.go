@@ -7,6 +7,7 @@ import (
 
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 const SocketName = "agentflowd.sock"
@@ -56,23 +57,26 @@ type DaemonStatus struct {
 }
 
 type RunWorkflowRequest struct {
-	WorkflowRef           string         `json:"workflow_ref"`
-	Inputs                map[string]any `json:"inputs,omitempty"`
-	Vars                  map[string]any `json:"vars,omitempty"`
-	MaxConcurrency        int            `json:"max_concurrency,omitempty"`
-	WorkingDir            string         `json:"working_dir,omitempty"`
-	CodexPath             string         `json:"codex_path,omitempty"`
-	ClaudePath            string         `json:"claude_path,omitempty"`
-	PiPath                string         `json:"pi_path,omitempty"`
-	OpencodePath          string         `json:"opencode_path,omitempty"`
-	FakeProviderPath      string         `json:"fake_provider_path,omitempty"`
-	LogFormat             string         `json:"log_format,omitempty"`
-	EventsJSONL           string         `json:"events_jsonl,omitempty"`
-	RunRoot               string         `json:"run_root,omitempty"`
-	OutputDir             string         `json:"output_dir,omitempty"`
-	DryRun                bool           `json:"dry_run,omitempty"`
-	Tag                   string         `json:"tag,omitempty"`
-	Priority              int            `json:"priority,omitempty"`
+	WorkflowRef      string         `json:"workflow_ref"`
+	WorkspaceID      string         `json:"workspace_id,omitempty"`
+	ProjectID        string         `json:"project_id,omitempty"`
+	ProjectName      string         `json:"project_name,omitempty"`
+	Inputs           map[string]any `json:"inputs,omitempty"`
+	Vars             map[string]any `json:"vars,omitempty"`
+	MaxConcurrency   int            `json:"max_concurrency,omitempty"`
+	WorkingDir       string         `json:"working_dir,omitempty"`
+	CodexPath        string         `json:"codex_path,omitempty"`
+	ClaudePath       string         `json:"claude_path,omitempty"`
+	PiPath           string         `json:"pi_path,omitempty"`
+	OpencodePath     string         `json:"opencode_path,omitempty"`
+	FakeProviderPath string         `json:"fake_provider_path,omitempty"`
+	LogFormat        string         `json:"log_format,omitempty"`
+	EventsJSONL      string         `json:"events_jsonl,omitempty"`
+	RunRoot          string         `json:"run_root,omitempty"`
+	OutputDir        string         `json:"output_dir,omitempty"`
+	DryRun           bool           `json:"dry_run,omitempty"`
+	Tag              string         `json:"tag,omitempty"`
+	Priority         int            `json:"priority,omitempty"`
 	// Source identifies how the run was created. Empty defaults to
 	// "workflow" (file-loaded). Set to "goal" by the
 	// `agentflow goal` orchestrator. Affects on-disk placement
@@ -89,37 +93,40 @@ type RunWorkflowRequest struct {
 }
 
 type WorkflowRun struct {
-	ID              string              `json:"id"`
-	Workflow        string              `json:"workflow"`
-	RunDir          string              `json:"run_dir"`
-	Status          corerun.RunStatus   `json:"status"`
-	StartedAt       time.Time           `json:"started_at"`
-	FinishedAt      time.Time           `json:"finished_at,omitempty"`
-	PausedAt        time.Time           `json:"paused_at,omitempty"`
-	ApprovalAt      time.Time           `json:"approval_at,omitempty"`
-	PauseReason     string              `json:"pause_reason,omitempty"`
-	ApprovalNodeID  string              `json:"approval_node_id,omitempty"`
-	ApprovalMessage string              `json:"approval_message,omitempty"`
-	ResumeCount     int                 `json:"resume_count,omitempty"`
-	HealAttempts    int                 `json:"heal_attempts,omitempty"`
-	CurrentStep     string              `json:"current_step,omitempty"`
-	CompletedSteps  []string            `json:"completed_steps,omitempty"`
-	PendingSteps    []string            `json:"pending_steps,omitempty"`
-	TotalSteps      int                 `json:"total_steps,omitempty"`
-	Error           string              `json:"error,omitempty"`
-	TerminalError   string              `json:"terminal_error,omitempty"`
-	FailureReason   string              `json:"failure_reason,omitempty"`
-	RecentEvents    []string            `json:"recent_events,omitempty"`
-	Tag             string              `json:"tag,omitempty"`
-	Priority        int                 `json:"priority,omitempty"`
-	QueuedAt        time.Time           `json:"queued_at,omitempty"`
-	ResumeQueued    bool                `json:"resume_queued,omitempty"`
+	ID              string            `json:"id"`
+	WorkspaceID     string            `json:"workspace_id"`
+	ProjectID       string            `json:"project_id,omitempty"`
+	ProjectName     string            `json:"project_name,omitempty"`
+	Workflow        string            `json:"workflow"`
+	RunDir          string            `json:"run_dir"`
+	Status          corerun.RunStatus `json:"status"`
+	StartedAt       time.Time         `json:"started_at"`
+	FinishedAt      time.Time         `json:"finished_at,omitempty"`
+	PausedAt        time.Time         `json:"paused_at,omitempty"`
+	ApprovalAt      time.Time         `json:"approval_at,omitempty"`
+	PauseReason     string            `json:"pause_reason,omitempty"`
+	ApprovalNodeID  string            `json:"approval_node_id,omitempty"`
+	ApprovalMessage string            `json:"approval_message,omitempty"`
+	ResumeCount     int               `json:"resume_count,omitempty"`
+	HealAttempts    int               `json:"heal_attempts,omitempty"`
+	CurrentStep     string            `json:"current_step,omitempty"`
+	CompletedSteps  []string          `json:"completed_steps,omitempty"`
+	PendingSteps    []string          `json:"pending_steps,omitempty"`
+	TotalSteps      int               `json:"total_steps,omitempty"`
+	Error           string            `json:"error,omitempty"`
+	TerminalError   string            `json:"terminal_error,omitempty"`
+	FailureReason   string            `json:"failure_reason,omitempty"`
+	RecentEvents    []string          `json:"recent_events,omitempty"`
+	Tag             string            `json:"tag,omitempty"`
+	Priority        int               `json:"priority,omitempty"`
+	QueuedAt        time.Time         `json:"queued_at,omitempty"`
+	ResumeQueued    bool              `json:"resume_queued,omitempty"`
 	// Source identifies how the run was created. Empty means
 	// "workflow" (file-loaded); "goal" marks runs produced by the
 	// `agentflow goal` orchestrator. Exposed via the API so clients
 	// can filter dynamic runs.
-	Source          corerun.RunSource   `json:"source,omitempty"`
-	Request         *RunWorkflowRequest `json:"-"`
+	Source  corerun.RunSource   `json:"source,omitempty"`
+	Request *RunWorkflowRequest `json:"-"`
 }
 
 type RunWorkflowResponse struct {
@@ -158,17 +165,19 @@ const (
 // initial `pending` marker before exit) and updated by
 // the HealSupervisor (atomic write via tmp + rename).
 type HealJob struct {
-	Version         int                 `json:"version"`
-	RunID           string              `json:"run_id"`
-	GoalText        string              `json:"goal_text"`
+	Version         int                     `json:"version"`
+	RunID           string                  `json:"run_id"`
+	WorkspaceID     string                  `json:"workspace_id"`
+	ProjectID       string                  `json:"project_id,omitempty"`
+	GoalText        string                  `json:"goal_text"`
 	RefinedSummary  *corerun.RefinedSummary `json:"refined_summary,omitempty"`
-	MaxRounds       int                 `json:"max_rounds"`
-	Provider        string              `json:"provider"`
-	Model           string              `json:"model,omitempty"`
-	CreatedAt       string              `json:"created_at,omitempty"`
-	Status          HealJobStatus       `json:"status"`
-	Attempts        int                 `json:"attempts"`
-	LastAttemptedAt string              `json:"last_attempted_at,omitempty"`
+	MaxRounds       int                     `json:"max_rounds"`
+	Provider        string                  `json:"provider"`
+	Model           string                  `json:"model,omitempty"`
+	CreatedAt       string                  `json:"created_at,omitempty"`
+	Status          HealJobStatus           `json:"status"`
+	Attempts        int                     `json:"attempts"`
+	LastAttemptedAt string                  `json:"last_attempted_at,omitempty"`
 }
 
 // RegisterHealJobResponse is the body of a successful
@@ -405,10 +414,16 @@ func runOptions(req RunWorkflowRequest, runID string) runworkflow.RunOptions {
 		Vars:           req.Vars,
 		MaxConcurrency: req.MaxConcurrency,
 		WorkingDir:     req.WorkingDir,
-		DryRun:         req.DryRun,
-		Tag:            req.Tag,
-		Source:         req.Source,
-		GoalText:       req.GoalText,
+		Workspace: coreworkspace.Context{
+			WorkspaceID: coreworkspace.WorkspaceID(req.WorkspaceID),
+			ProjectID:   coreworkspace.ProjectID(req.ProjectID),
+			ProjectName: req.ProjectName,
+			Root:        req.WorkingDir,
+		}.Normalize(),
+		DryRun:   req.DryRun,
+		Tag:      req.Tag,
+		Source:   req.Source,
+		GoalText: req.GoalText,
 	}
 }
 
@@ -416,6 +431,12 @@ func resumeOptions(req RunWorkflowRequest, runID string) runworkflow.RunOptions 
 	return runworkflow.RunOptions{
 		ResumeRunID: runID,
 		WorkingDir:  req.WorkingDir,
+		Workspace: coreworkspace.Context{
+			WorkspaceID: coreworkspace.WorkspaceID(req.WorkspaceID),
+			ProjectID:   coreworkspace.ProjectID(req.ProjectID),
+			ProjectName: req.ProjectName,
+			Root:        req.WorkingDir,
+		}.Normalize(),
 		// On resume we re-use the original request's Source. The
 		// goal orchestrator writes Source / GoalText on the
 		// persisted RunWorkflowRequest; the manager rehydrates

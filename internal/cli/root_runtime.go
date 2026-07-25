@@ -15,21 +15,95 @@ import (
 	"github.com/spf13/cobra"
 
 	yamlrepo "github.com/diasYuri/agentflow/internal/adapters/yaml"
-	"github.com/diasYuri/agentflow/internal/app"
+	"github.com/diasYuri/agentflow/internal/bootstrap"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 	"github.com/diasYuri/agentflow/internal/daemon"
 	"github.com/diasYuri/agentflow/internal/workflowctl/inputs"
 	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
 	"github.com/diasYuri/agentflow/internal/workflowctl/refs"
 )
 
-func newCLIProjectRegistry() *app.ProjectRegistry {
-	return app.NewProjectRegistry(app.NewJSONProjectStore(app.DefaultProjectsPath()))
+type cliProjectRegistry struct {
+	service interface {
+		ListProjects(context.Context, string) ([]coreworkspace.Project, error)
+		AddProject(context.Context, string, string, string) (coreworkspace.Project, error)
+		RemoveProject(context.Context, string, string) error
+		ResolveProject(context.Context, string, string) (coreworkspace.Project, error)
+	}
+	workspace string
+}
+
+func newCLIProjectRegistry(workspace string) (*cliProjectRegistry, error) {
+	service, err := bootstrap.NewWorkspaceService("")
+	if err != nil {
+		return nil, err
+	}
+	return &cliProjectRegistry{service: service, workspace: workspace}, nil
+}
+
+func (r *cliProjectRegistry) List() ([]coreworkspace.Project, error) {
+	return r.service.ListProjects(context.Background(), r.workspace)
+}
+
+func (r *cliProjectRegistry) Add(name, path string) error {
+	_, err := r.service.AddProject(context.Background(), r.workspace, name, path)
+	return err
+}
+
+func (r *cliProjectRegistry) Remove(name string) error {
+	return r.service.RemoveProject(context.Background(), r.workspace, name)
+}
+
+func (r *cliProjectRegistry) Resolve(name string) (coreworkspace.Project, error) {
+	return r.service.ResolveProject(context.Background(), r.workspace, name)
+}
+
+func resolveWorkspaceContext(ctx context.Context, opts *options) (coreworkspace.Context, error) {
+	service, err := bootstrap.NewWorkspaceService("")
+	if err != nil {
+		return coreworkspace.Context{}, err
+	}
+	return service.ResolveContext(ctx, opts.workspace, opts.project)
+}
+
+func assertRunWorkspace(ctx context.Context, opts *options, runID string) (daemon.WorkflowRun, error) {
+	resp, err := newDaemonClient("").WorkflowStatus(ctx, runID)
+	if err != nil {
+		return daemon.WorkflowRun{}, err
+	}
+	if opts == nil || strings.TrimSpace(opts.workspace) == "" {
+		return resp.Run, nil
+	}
+	scope, err := resolveWorkspaceContext(ctx, opts)
+	if err != nil {
+		return daemon.WorkflowRun{}, err
+	}
+	runWorkspace := strings.TrimSpace(resp.Run.WorkspaceID)
+	if runWorkspace == "" {
+		runWorkspace = string(coreworkspace.DefaultWorkspaceID)
+	}
+	if runWorkspace != string(scope.WorkspaceID) {
+		return daemon.WorkflowRun{}, fmt.Errorf("workflow run %q not found", runID)
+	}
+	return resp.Run, nil
+}
+
+func authorizeRunWorkspace(ctx context.Context, opts *options, runID string) error {
+	if opts == nil || strings.TrimSpace(opts.workspace) == "" {
+		return nil
+	}
+	_, err := assertRunWorkspace(ctx, opts, runID)
+	return err
 }
 
 func resolveWorkflowRunContext(cmd *cobra.Command, workflowRef string, opts *options) (string, string, error) {
-	resolvedRef, err := refs.NewResolver(newCLIProjectRegistry()).Resolve(workflowRef, opts.project)
+	registry, err := newCLIProjectRegistry(opts.workspace)
+	if err != nil {
+		return "", "", err
+	}
+	resolvedRef, err := refs.NewResolver(registry).Resolve(workflowRef, opts.project)
 	if err != nil {
 		return "", "", err
 	}
@@ -38,7 +112,7 @@ func resolveWorkflowRunContext(cmd *cobra.Command, workflowRef string, opts *opt
 	workingDirExplicit := cmd.Flags().Changed("working-dir")
 	projectName := strings.TrimSpace(opts.project)
 	if projectName != "" && !workingDirExplicit {
-		project, err := newCLIProjectRegistry().Resolve(projectName)
+		project, err := registry.Resolve(projectName)
 		if err != nil {
 			return "", "", err
 		}
@@ -101,8 +175,15 @@ func runWorkflowViaDaemon(cmd *cobra.Command, workflowRef string, opts *options)
 	if err != nil {
 		return err
 	}
+	scope, err := resolveWorkspaceContext(cmd.Context(), opts)
+	if err != nil {
+		return err
+	}
 	resp, err := newWorkflowRunClient("").RunWorkflow(cmd.Context(), daemon.RunWorkflowRequest{
 		WorkflowRef:      ref,
+		WorkspaceID:      string(scope.WorkspaceID),
+		ProjectID:        string(scope.ProjectID),
+		ProjectName:      scope.ProjectName,
 		Inputs:           parsedInputs,
 		Vars:             vars,
 		MaxConcurrency:   opts.maxConcurrency,
@@ -140,12 +221,17 @@ func runWorkflowDryRun(cmd *cobra.Command, workflowRef string, opts *options) er
 	if err != nil {
 		return err
 	}
+	scope, err := resolveWorkspaceContext(cmd.Context(), opts)
+	if err != nil {
+		return err
+	}
 	plan, resolved, err := uc.DryRun(cmd.Context(), runworkflow.RunOptions{
 		WorkflowRef:    ref,
 		Inputs:         parsedInputs,
 		Vars:           vars,
 		MaxConcurrency: opts.maxConcurrency,
 		WorkingDir:     workingDir,
+		Workspace:      scope,
 	})
 	if err != nil {
 		return err

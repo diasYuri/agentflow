@@ -6,6 +6,8 @@ import (
 	"github.com/spf13/cobra"
 
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
+	"github.com/diasYuri/agentflow/internal/daemon"
 	"github.com/diasYuri/agentflow/internal/workflowctl/inputs"
 )
 
@@ -33,9 +35,13 @@ func newWorkflowRunCommand(opts *options) *cobra.Command {
 				if err != nil {
 					return err
 				}
+				scope, err := resolveWorkspaceContext(cmd.Context(), &local)
+				if err != nil {
+					return err
+				}
 				result, err := uc.Run(cmd.Context(), runworkflow.RunOptions{
 					WorkflowRef: ref, Inputs: parsedInputs, Vars: vars, MaxConcurrency: local.maxConcurrency,
-					WorkingDir: workingDir, DryRun: local.dryRun, Tag: local.tag,
+					WorkingDir: workingDir, Workspace: scope, DryRun: local.dryRun, Tag: local.tag,
 				})
 				if result.RunID != "" {
 					fmt.Fprintf(cmd.OutOrStdout(), "run_id: %s\nrun_dir: %s\nstatus: %s\n", result.RunID, result.RunDir, result.Status)
@@ -52,7 +58,8 @@ func newWorkflowRunCommand(opts *options) *cobra.Command {
 	return cmd
 }
 
-func newWorkflowRunsCommand() *cobra.Command {
+func newWorkflowRunsCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	var outputFormat string
 	var noColor bool
 	cmd := &cobra.Command{
@@ -64,7 +71,18 @@ func newWorkflowRunsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return renderWorkflowList(cmd.OutOrStdout(), resp.Runs, outputFormat, noColor, isInteractiveWriter(cmd.OutOrStdout()))
+			scope, err := resolveWorkspaceContext(cmd.Context(), opts)
+			if err != nil {
+				return err
+			}
+			filtered := make([]daemon.WorkflowRun, 0, len(resp.Runs))
+			for _, run := range resp.Runs {
+				runWorkspace := firstNonEmpty(run.WorkspaceID, string(coreworkspace.DefaultWorkspaceID))
+				if runWorkspace == string(scope.WorkspaceID) {
+					filtered = append(filtered, run)
+				}
+			}
+			return renderWorkflowList(cmd.OutOrStdout(), filtered, outputFormat, noColor, isInteractiveWriter(cmd.OutOrStdout()))
 		},
 	}
 	cmd.Flags().StringVar(&outputFormat, "output", "text", "output format (text or json)")
@@ -72,7 +90,8 @@ func newWorkflowRunsCommand() *cobra.Command {
 	return cmd
 }
 
-func newWorkflowStatusCommand() *cobra.Command {
+func newWorkflowStatusCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	var outputFormat string
 	var noColor bool
 	var watch bool
@@ -82,13 +101,16 @@ func newWorkflowStatusCommand() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if watch {
+				if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+					return err
+				}
 				return watchWorkflow(cmd, args[0], outputFormat, noColor)
 			}
-			resp, err := newDaemonClient("").WorkflowStatus(cmd.Context(), args[0])
+			run, err := assertRunWorkspace(cmd.Context(), opts, args[0])
 			if err != nil {
 				return err
 			}
-			return renderWorkflowStatus(cmd.OutOrStdout(), resp.Run, outputFormat, noColor)
+			return renderWorkflowStatus(cmd.OutOrStdout(), run, outputFormat, noColor)
 		},
 	}
 	cmd.Flags().StringVar(&outputFormat, "output", "text", "output format (text or json)")
@@ -97,7 +119,8 @@ func newWorkflowStatusCommand() *cobra.Command {
 	return cmd
 }
 
-func newWorkflowWatchCommand() *cobra.Command {
+func newWorkflowWatchCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	var outputFormat string
 	var noColor bool
 	cmd := &cobra.Command{
@@ -105,6 +128,9 @@ func newWorkflowWatchCommand() *cobra.Command {
 		Short: "Watch a workflow run until it finishes",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			return watchWorkflow(cmd, args[0], outputFormat, noColor)
 		},
 	}
@@ -113,12 +139,16 @@ func newWorkflowWatchCommand() *cobra.Command {
 	return cmd
 }
 
-func newWorkflowLogsCommand() *cobra.Command {
+func newWorkflowLogsCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	return &cobra.Command{
 		Use:   "logs <id>",
 		Short: "Print workflow run event logs",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			resp, err := newDaemonClient("").WorkflowLogs(cmd.Context(), args[0])
 			if err != nil {
 				return err

@@ -63,6 +63,8 @@ const (
 // history stays valid even if the registry entry is renamed later.
 type Session struct {
 	ID                  string         `json:"id"`
+	WorkspaceID         string         `json:"workspace_id"`
+	ProjectID           string         `json:"project_id,omitempty"`
 	ProjectName         string         `json:"project_name"`
 	ProjectPath         string         `json:"project_path"`
 	Title               string         `json:"title,omitempty"`

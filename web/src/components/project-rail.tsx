@@ -23,20 +23,26 @@ import { Link, useParams } from "react-router-dom";
 
 export function ProjectRail() {
 	const queryClient = useQueryClient();
-	const { data: projects = [] } = useQuery({
-		queryKey: ["projects"],
-		queryFn: api.projects.list,
-	});
-	const { data: sessions = [] } = useQuery({
-		queryKey: ["sessions", "all"],
-		queryFn: () => api.sessions.list(),
-	});
 	const {
+		selectedWorkspace,
 		selectedProject,
 		sidebarOpen,
+		setSelectedWorkspace,
 		setSelectedProject,
 		setSelectedSession,
 	} = useStore();
+	const { data: workspaces = [] } = useQuery({
+		queryKey: ["workspaces"],
+		queryFn: api.workspaces.list,
+	});
+	const { data: projects = [] } = useQuery({
+		queryKey: ["projects", selectedWorkspace],
+		queryFn: () => api.projects.list(selectedWorkspace),
+	});
+	const { data: sessions = [] } = useQuery({
+		queryKey: ["sessions", selectedWorkspace, "all"],
+		queryFn: () => api.sessions.list(selectedWorkspace),
+	});
 	const params = useParams();
 	const activeSession = sessions.find((s) => s.id === params.id) ?? null;
 	const active =
@@ -68,9 +74,12 @@ export function ProjectRail() {
 	});
 
 	const createProject = useMutation({
-		mutationFn: api.projects.create,
+		mutationFn: (body: { name: string; path: string }) =>
+			api.projects.create(selectedWorkspace, body),
 		onSuccess: (project) => {
-			queryClient.invalidateQueries({ queryKey: ["projects"] });
+			queryClient.invalidateQueries({
+				queryKey: ["projects", selectedWorkspace],
+			});
 			setSelectedProject(project.name);
 			setExpanded((state) => ({ ...state, [project.name]: true }));
 			setPendingProject(null);
@@ -117,6 +126,26 @@ export function ProjectRail() {
 			</div>
 
 			<nav className="min-h-0 flex-1 overflow-auto px-3 pb-3">
+				<div className="mb-3 px-1">
+					<label
+						htmlFor="workspace-selector"
+						className="mb-1 block text-[11px] uppercase tracking-wide text-neutral-600"
+					>
+						Workspace
+					</label>
+					<select
+						id="workspace-selector"
+						value={selectedWorkspace}
+						onChange={(event) => setSelectedWorkspace(event.target.value)}
+						className="h-8 w-full rounded-lg border border-white/10 bg-black/20 px-2 text-xs text-neutral-200 outline-none"
+					>
+						{workspaces.map((workspace) => (
+							<option key={workspace.id} value={workspace.id}>
+								{workspace.name}
+							</option>
+						))}
+					</select>
+				</div>
 				<div className="mb-2 mt-3 flex items-center justify-between px-1 text-[13px] text-neutral-500">
 					<span>Projects</span>
 					<button

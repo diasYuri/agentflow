@@ -158,6 +158,10 @@ type scriptedRunRow struct {
 	Priority        any
 	QueuedAt        any
 	ResumeQueued    any
+	Source          any
+	WorkspaceID     any
+	ProjectID       any
+	ProjectName     any
 }
 
 func (r scriptedRunRow) values() []driver.Value {
@@ -168,6 +172,8 @@ func (r scriptedRunRow) values() []driver.Value {
 		r.TotalSteps, r.TerminalError, r.FailureReason, r.RecentEvents,
 		r.PausedAt, r.ApprovalAt, r.PauseReason, r.ApprovalNodeID, r.ApprovalMessage, r.ResumeCount, r.RequestJSON, r.Tag,
 		r.Priority, r.QueuedAt, r.ResumeQueued,
+		r.Source,
+		r.WorkspaceID, r.ProjectID, r.ProjectName,
 	}
 }
 
@@ -763,7 +769,7 @@ VALUES (?, ?, ?, ?, ?)`,
 }
 
 func TestSQLiteRunStoreShouldReportLoadRunErrors(t *testing.T) {
-	runColumns := []string{"id", "workflow", "run_dir", "status", "started_at", "finished_at", "error", "current_step", "completed_steps", "pending_steps", "total_steps", "terminal_error", "failure_reason", "recent_events", "paused_at", "approval_at", "pause_reason", "approval_node_id", "approval_message", "resume_count", "request_json", "tag", "priority", "queued_at", "resume_queued"}
+	runColumns := []string{"id", "workflow", "run_dir", "status", "started_at", "finished_at", "error", "current_step", "completed_steps", "pending_steps", "total_steps", "terminal_error", "failure_reason", "recent_events", "paused_at", "approval_at", "pause_reason", "approval_node_id", "approval_message", "resume_count", "request_json", "tag", "priority", "queued_at", "resume_queued", "source", "workspace_id", "project_id", "project_name"}
 	validRun := scriptedRunRow{
 		ID:              "run-1",
 		Workflow:        "alpha",
@@ -790,6 +796,8 @@ func TestSQLiteRunStoreShouldReportLoadRunErrors(t *testing.T) {
 		Priority:        int64(7),
 		QueuedAt:        "2024-02-20T15:24:05.123456789Z",
 		ResumeQueued:    int64(1),
+		Source:          string(corerun.SourceWorkflow),
+		WorkspaceID:     "default",
 	}
 	tests := []struct {
 		name   string
@@ -806,42 +814,42 @@ func TestSQLiteRunStoreShouldReportLoadRunErrors(t *testing.T) {
 		{
 			name: "should_return_error_when_scan_fails",
 			script: &scriptedStoreDB{
-				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{struct{}{}, "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, validRun.FinishedAt, validRun.Error, validRun.CurrentStep, validRun.CompletedSteps, validRun.PendingSteps, validRun.TotalSteps, validRun.TerminalError, validRun.FailureReason, validRun.RecentEvents, validRun.PausedAt, validRun.ApprovalAt, validRun.PauseReason, validRun.ApprovalNodeID, validRun.ApprovalMessage, validRun.ResumeCount, validRun.RequestJSON, validRun.Tag, validRun.Priority, validRun.QueuedAt, validRun.ResumeQueued}}, nil)}},
+				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{struct{}{}, "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, validRun.FinishedAt, validRun.Error, validRun.CurrentStep, validRun.CompletedSteps, validRun.PendingSteps, validRun.TotalSteps, validRun.TerminalError, validRun.FailureReason, validRun.RecentEvents, validRun.PausedAt, validRun.ApprovalAt, validRun.PauseReason, validRun.ApprovalNodeID, validRun.ApprovalMessage, validRun.ResumeCount, validRun.RequestJSON, validRun.Tag, validRun.Priority, validRun.QueuedAt, validRun.ResumeQueued, validRun.Source, validRun.WorkspaceID, nil, nil}}, nil)}},
 			},
 			want: "unsupported",
 		},
 		{
 			name: "should_return_error_when_started_at_is_invalid",
 			script: &scriptedStoreDB{
-				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), "not-a-time", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil}}, nil)}},
+				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), "not-a-time", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, string(corerun.SourceWorkflow), "default", nil, nil}}, nil)}},
 			},
 			want: "parse started_at for run \"run-1\"",
 		},
 		{
 			name: "should_return_error_when_queued_at_is_invalid",
 			script: &scriptedStoreDB{
-				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "not-a-time", nil}}, nil)}},
+				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "not-a-time", nil, string(corerun.SourceWorkflow), "default", nil, nil}}, nil)}},
 			},
 			want: "parse queued_at for run \"run-1\"",
 		},
 		{
 			name: "should_return_error_when_finished_at_is_invalid",
 			script: &scriptedStoreDB{
-				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, "not-a-time", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil}}, nil)}},
+				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, "not-a-time", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, string(corerun.SourceWorkflow), "default", nil, nil}}, nil)}},
 			},
 			want: "parse finished_at for run \"run-1\"",
 		},
 		{
 			name: "should_return_error_when_paused_at_is_invalid",
 			script: &scriptedStoreDB{
-				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, validRun.FinishedAt, nil, nil, nil, nil, nil, nil, nil, nil, "not-a-time", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil}}, nil)}},
+				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, validRun.FinishedAt, nil, nil, nil, nil, nil, nil, nil, nil, "not-a-time", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, string(corerun.SourceWorkflow), "default", nil, nil}}, nil)}},
 			},
 			want: "parse paused_at for run \"run-1\"",
 		},
 		{
 			name: "should_return_error_when_approval_at_is_invalid",
 			script: &scriptedStoreDB{
-				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, validRun.FinishedAt, nil, nil, nil, nil, nil, nil, nil, nil, validRun.PausedAt, "not-a-time", nil, nil, nil, nil, nil, nil, nil, nil, nil}}, nil)}},
+				queries: []scriptedQuery{{match: "FROM workflow_runs", rows: newScriptedRows(runColumns, [][]driver.Value{{"run-1", "alpha", "/tmp/run-1", string(corerun.RunSuccess), validRun.StartedAt, validRun.FinishedAt, nil, nil, nil, nil, nil, nil, nil, nil, validRun.PausedAt, "not-a-time", nil, nil, nil, nil, nil, nil, nil, nil, nil, string(corerun.SourceWorkflow), "default", nil, nil}}, nil)}},
 			},
 			want: "parse approval_at for run \"run-1\"",
 		},

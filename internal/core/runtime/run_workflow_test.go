@@ -1369,13 +1369,19 @@ nodes:
     continue_on_error: true
     command: "${item}"
 `)
+	slowStarted := make(chan struct{})
+	fastStarted := make(chan struct{})
 	shell := &scriptedShell{
 		run: func(ctx context.Context, req ports.ShellRequest, call int) (ports.ShellResult, error) {
 			switch req.Command {
 			case "slow":
-				time.Sleep(80 * time.Millisecond)
+				close(slowStarted)
+				<-fastStarted
+				time.Sleep(20 * time.Millisecond)
 				return ports.ShellResult{Stderr: "slow fail\n", ExitCode: 1}, errors.New("slow fail")
 			case "fast":
+				<-slowStarted
+				close(fastStarted)
 				return ports.ShellResult{Stderr: "fast fail\n", ExitCode: 1}, errors.New("fast fail")
 			default:
 				return ports.ShellResult{Stdout: "ok\n", ExitCode: 0}, nil
@@ -1385,8 +1391,9 @@ nodes:
 	uc := newTestRunWorkflowUseCase(dir, shell, eventmemory.New())
 
 	result, err := uc.Run(context.Background(), RunOptions{
-		WorkflowRef: workflowPath,
-		Inputs:      map[string]any{"items": []any{"slow", "fast"}},
+		WorkflowRef:    workflowPath,
+		Inputs:         map[string]any{"items": []any{"slow", "fast"}},
+		MaxConcurrency: 2,
 	})
 	if err != nil {
 		t.Fatal(err)

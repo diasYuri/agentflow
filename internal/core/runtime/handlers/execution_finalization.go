@@ -76,7 +76,8 @@ func (e *Executor) buildCheckpoint(state *ExecutionState, cursor int, retryNodeI
 			ArtifactCount: state.artifactCount(),
 			FirstError:    state.firstError(),
 		},
-		Nodes: nodes,
+		Nodes:     nodes,
+		Workspace: state.workspace,
 	}
 	if state.worktreeEnabled {
 		checkpoint.Worktree = &corerun.WorktreeCheckpoint{
@@ -245,7 +246,7 @@ func (e *Executor) finish(ctx context.Context, plan coreworkflow.ExecutionPlan, 
 	}
 	_ = e.emitState(persistCtx, state, corerun.Event{Type: eventType, Data: eventData})
 	state.addTimeline(corerun.TimelineEntry{Timestamp: finished, Type: eventType})
-	summary := corerun.Summary{RunID: state.runID, Workflow: plan.Workflow.Name, Status: status, StartedAt: state.startedAt, FinishedAt: finished, DurationMS: finished.Sub(state.startedAt).Milliseconds(), AgentCalls: state.agentCalls(), BashCalls: state.bashCalls(), FailedNodes: countFailedNodes(state.results), Retries: state.retries(), Nodes: state.results, Tag: state.tag, SlowestNodes: computeSlowestNodes(state.nodeMetricsMap()), AgentUsage: state.agentUsage(), Timeline: state.timeline(), ArtifactCount: state.artifactCount(), FirstError: state.firstError()}
+	summary := corerun.Summary{RunID: state.runID, Workflow: plan.Workflow.Name, Status: status, StartedAt: state.startedAt, FinishedAt: finished, DurationMS: finished.Sub(state.startedAt).Milliseconds(), AgentCalls: state.agentCalls(), BashCalls: state.bashCalls(), FailedNodes: countFailedNodes(state.results), Retries: state.retries(), Nodes: state.results, Tag: state.tag, SlowestNodes: computeSlowestNodes(state.nodeMetricsMap()), AgentUsage: state.agentUsage(), Timeline: state.timeline(), ArtifactCount: state.artifactCount(), FirstError: state.firstError(), Workspace: state.workspace}
 	failureReason := ""
 	switch {
 	case finalErr != nil:
@@ -297,6 +298,7 @@ func (e *Executor) emitState(ctx context.Context, state *ExecutionState, event c
 	if len(event.Path) == 0 {
 		event.Path = append([]string(nil), state.path...)
 	}
+	event.Workspace = state.workspace
 	return e.emit(ctx, state.runID, state.masker.MaskEvent(event))
 }
 

@@ -32,7 +32,8 @@ func (s *Service) handleSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := strings.TrimSpace(r.URL.Query().Get("project"))
-	sessions, err := s.Sessions.List(r.Context(), project)
+	workspaceID := strings.TrimSpace(r.URL.Query().Get("workspace"))
+	sessions, err := s.Sessions.ListInWorkspace(r.Context(), workspaceID, project)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -44,6 +45,15 @@ func (s *Service) handleSessions(w http.ResponseWriter, r *http.Request) {
 func (s *Service) handleSessionChild(w http.ResponseWriter, r *http.Request) {
 	sessionID, sub := trimPrefixPath(r.URL.Path, "/api/v1/sessions/")
 	if sessionID == "" {
+		http.NotFound(w, r)
+		return
+	}
+	workspaceID := strings.TrimSpace(r.Header.Get("X-AgentFlow-Workspace"))
+	if workspaceID == "" {
+		workspaceID = "default"
+	}
+	stored, err := s.Sessions.Get(r.Context(), sessionID)
+	if err != nil || stored.WorkspaceID != workspaceID {
 		http.NotFound(w, r)
 		return
 	}
@@ -83,12 +93,17 @@ func (s *Service) handleSessionRoot(w http.ResponseWriter, r *http.Request, sess
 }
 
 func (s *Service) handleCreateSession(w http.ResponseWriter, r *http.Request, projectName string) {
+	s.handleCreateSessionInWorkspace(w, r, "default", projectName)
+}
+
+func (s *Service) handleCreateSessionInWorkspace(w http.ResponseWriter, r *http.Request, workspaceID, projectName string) {
 	var req createSessionRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	created, err := s.Sessions.Create(r.Context(), session.CreateInput{
+		WorkspaceID: workspaceID,
 		ProjectName: projectName,
 		Title:       req.Title,
 		Provider:    req.Provider,

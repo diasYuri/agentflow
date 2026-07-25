@@ -11,9 +11,9 @@ import (
 
 	"github.com/thejerf/suture/v4"
 
-	"github.com/diasYuri/agentflow/internal/app"
-	"github.com/diasYuri/agentflow/internal/app/goal"
 	"github.com/diasYuri/agentflow/internal/agentv2"
+	"github.com/diasYuri/agentflow/internal/app/goal"
+	"github.com/diasYuri/agentflow/internal/bootstrap"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
@@ -60,9 +60,9 @@ type slogLogger = struct {
 // `healJobs` map and call the heal launch helper.
 func NewHealSupervisor(manager *Manager, sup serviceAdder) *HealSupervisor {
 	logger := &slogLogger{
-		Info:  func(format string, args ...any) { manager.logger.Info("heal: " + format, args...) },
-		Warn:  func(format string, args ...any) { manager.logger.Warn("heal: " + format, args...) },
-		Error: func(format string, args ...any) { manager.logger.Error("heal: " + format, args...) },
+		Info:  func(format string, args ...any) { manager.logger.Info("heal: "+format, args...) },
+		Warn:  func(format string, args ...any) { manager.logger.Warn("heal: "+format, args...) },
+		Error: func(format string, args ...any) { manager.logger.Error("heal: "+format, args...) },
 	}
 	return &HealSupervisor{
 		manager: manager,
@@ -95,6 +95,9 @@ func (s *HealSupervisor) RegisterHealJob(job HealJob) (HealJob, error) {
 	}
 	if job.Version == 0 {
 		job.Version = 1
+	}
+	if job.WorkspaceID == "" {
+		job.WorkspaceID = "default"
 	}
 
 	runDir := s.resolveRunDir(job.RunID)
@@ -237,6 +240,9 @@ func (s *HealSupervisor) enqueueOnFinish(runID string, rr runworkflow.RunResult)
 // (mirrors `run.SourceGoal.Subdir()`); file-loaded
 // runs land under `<runRoot>/<runID>/`.
 func (s *HealSupervisor) resolveRunDir(runID string) string {
+	if run, ok := s.manager.WorkflowStatus(runID); ok && run.RunDir != "" {
+		return run.RunDir
+	}
 	candidates := []string{
 		filepath.Join(s.manager.cfg.RunRoot, "dynamic", runID),
 		filepath.Join(s.manager.cfg.RunRoot, runID),
@@ -364,7 +370,7 @@ func (h *healService) Serve(ctx context.Context) error {
 		providerName = "pi"
 	}
 
-	providers := app.AgentV2Providers(app.RuntimeOptions{
+	providers := bootstrap.AgentV2Providers(bootstrap.RuntimeOptions{
 		CodexPath:        h.sup.manager.cfg.CodexPath,
 		ClaudePath:       h.sup.manager.cfg.ClaudePath,
 		PiPath:           h.sup.manager.cfg.PiPath,
@@ -378,21 +384,21 @@ func (h *healService) Serve(ctx context.Context) error {
 	}
 
 	healer := &goal.Healer{
-		Provider:   provider,
-		Model:      h.model,
-		MaxRounds:  h.maxRounds,
-		Validator:  &goal.Validator{},
-		Sink:       goal.NoopSink{},
-		Daemon:     newDaemonHealerClient(h.sup.manager),
-		Launch:     h.sup.healLaunch,
-		OnAttempt:  nil,
-		OnRound:    nil,
+		Provider:  provider,
+		Model:     h.model,
+		MaxRounds: h.maxRounds,
+		Validator: &goal.Validator{},
+		Sink:      goal.NoopSink{},
+		Daemon:    newDaemonHealerClient(h.sup.manager),
+		Launch:    h.sup.healLaunch,
+		OnAttempt: nil,
+		OnRound:   nil,
 	}
 	req := goal.Request{
-		Goal:           prior.Goal,
-		Provider:       providerName,
-		Model:          h.model,
-		MaxHealRounds:  h.maxRounds,
+		Goal:          prior.Goal,
+		Provider:      providerName,
+		Model:         h.model,
+		MaxHealRounds: h.maxRounds,
 	}
 	out, err := healer.Heal(ctx, req, prior)
 	if err != nil {
@@ -461,7 +467,7 @@ func (s *HealSupervisor) healLaunch(ctx context.Context, req goal.Request, spec 
 		return goal.Result{}, fmt.Errorf("heal launch: write spec: %w", err)
 	}
 
-	uc, err := app.NewRunWorkflowUseCase(app.RuntimeOptions{
+	uc, err := bootstrap.NewRunWorkflowUseCase(bootstrap.RuntimeOptions{
 		CodexPath:        s.manager.cfg.CodexPath,
 		ClaudePath:       s.manager.cfg.ClaudePath,
 		PiPath:           s.manager.cfg.PiPath,
@@ -495,12 +501,12 @@ func (s *HealSupervisor) healLaunch(ctx context.Context, req goal.Request, spec 
 		return goal.Result{}, fmt.Errorf("heal launch: use case run: %w", err)
 	}
 	res := goal.Result{
-		Refined:  refined,
-		Spec:     spec,
-		SpecYAML: yamlBytes,
-		SpecPath: specPath,
-		RunID:    runID,
-		RunDir:   runDir,
+		Refined:   refined,
+		Spec:      spec,
+		SpecYAML:  yamlBytes,
+		SpecPath:  specPath,
+		RunID:     runID,
+		RunDir:    runDir,
 		RunResult: &runResult,
 	}
 	return res, nil

@@ -51,9 +51,13 @@ func newRunCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			scope, err := resolveWorkspaceContext(cmd.Context(), &local)
+			if err != nil {
+				return err
+			}
 			result, err := uc.Run(cmd.Context(), runworkflow.RunOptions{
 				WorkflowRef: ref, Inputs: parsedInputs, Vars: vars, MaxConcurrency: local.maxConcurrency,
-				WorkingDir: workingDir, DryRun: local.dryRun, Tag: local.tag,
+				WorkingDir: workingDir, Workspace: scope, DryRun: local.dryRun, Tag: local.tag,
 			})
 			if result.RunID != "" {
 				printRun(cmd, daemon.WorkflowRun{

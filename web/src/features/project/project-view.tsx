@@ -19,23 +19,27 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 export function ProjectView() {
 	const params = useParams();
-	const projectName = params.name ?? useStore.getState().selectedProject;
+	const { selectedWorkspace, selectedProject } = useStore();
+	const projectName = params.name ?? selectedProject;
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { data: project } = useQuery({
-		queryKey: ["project", projectName],
-		queryFn: () => (projectName ? api.projects.get(projectName) : null),
+		queryKey: ["project", selectedWorkspace, projectName],
+		queryFn: () =>
+			projectName ? api.projects.get(selectedWorkspace, projectName) : null,
 		enabled: !!projectName,
 	});
 	const { data: sessions = [] } = useQuery({
-		queryKey: ["sessions", projectName],
+		queryKey: ["sessions", selectedWorkspace, projectName],
 		queryFn: () =>
-			projectName ? api.projects.sessions(projectName) : api.sessions.list(),
+			projectName
+				? api.projects.sessions(selectedWorkspace, projectName)
+				: api.sessions.list(selectedWorkspace),
 		enabled: !!projectName,
 	});
 	const { data: projects = [] } = useQuery({
-		queryKey: ["projects"],
-		queryFn: api.projects.list,
+		queryKey: ["projects", selectedWorkspace],
+		queryFn: () => api.projects.list(selectedWorkspace),
 	});
 	const { data: diagnostics = [] } = useQuery({
 		queryKey: ["diagnostics", "recent", 20],
@@ -49,13 +53,17 @@ export function ProjectView() {
 		e.preventDefault();
 		if (!title.trim() || !projectName) return;
 		setIsCreating(true);
-			try {
-				const session = await api.projects.createSession(projectName, {
+		try {
+			const session = await api.projects.createSession(
+				selectedWorkspace,
+				projectName,
+				{
 					title: title.trim(),
-				});
-				await invalidateProjectSessionLists(queryClient, projectName);
-				setTitle("");
-				navigate(`/sessions/${session.id}`);
+				},
+			);
+			await invalidateProjectSessionLists(queryClient, projectName);
+			setTitle("");
+			navigate(`/sessions/${session.id}`);
 		} catch (err) {
 			alert(String(err));
 		} finally {
@@ -67,17 +75,21 @@ export function ProjectView() {
 		const text = prompt.trim();
 		if (!text || !projectName || isCreating) return;
 		setIsCreating(true);
-			try {
-				const session = await api.projects.createSession(projectName, {
+		try {
+			const session = await api.projects.createSession(
+				selectedWorkspace,
+				projectName,
+				{
 					title: text.slice(0, 80),
-				});
-				await api.sessions.appendMessage(session.id, {
-					role: "user",
-					content: text,
-				});
-				await invalidateProjectSessionLists(queryClient, projectName);
-				setPrompt("");
-				navigate(`/sessions/${session.id}`);
+				},
+			);
+			await api.sessions.appendMessage(session.id, {
+				role: "user",
+				content: text,
+			});
+			await invalidateProjectSessionLists(queryClient, projectName);
+			setPrompt("");
+			navigate(`/sessions/${session.id}`);
 		} catch (err) {
 			alert(String(err));
 		} finally {

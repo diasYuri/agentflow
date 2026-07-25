@@ -11,8 +11,10 @@ import (
 // ProjectResponse is the wire shape of a project record. It mirrors
 // app.Project without leaking the registry-specific tags.
 type ProjectResponse struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	ID          string `json:"id,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	Name        string `json:"name"`
+	Path        string `json:"path"`
 }
 
 type projectsListResponse struct {

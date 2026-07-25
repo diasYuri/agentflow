@@ -6,22 +6,26 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newProjectCommand() *cobra.Command {
+func newProjectCommand(opts *options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "project",
 		Short: "Manage named project roots",
 	}
-	cmd.AddCommand(newProjectAddCommand(), newProjectListCommand(), newProjectRemoveCommand())
+	cmd.AddCommand(newProjectAddCommand(opts), newProjectListCommand(opts), newProjectRemoveCommand(opts))
 	return cmd
 }
 
-func newProjectAddCommand() *cobra.Command {
+func newProjectAddCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	cmd := &cobra.Command{
 		Use:   "add <name> <path>",
 		Short: "Register a project root",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			registry := newCLIProjectRegistry()
+			registry, err := newCLIProjectRegistry(opts.workspace)
+			if err != nil {
+				return err
+			}
 			if err := registry.Add(args[0], args[1]); err != nil {
 				return err
 			}
@@ -34,6 +38,8 @@ func newProjectAddCommand() *cobra.Command {
 				f.title("Project added"),
 				f.keyValueLines([][2]string{
 					{"name", project.Name},
+					{"id", string(project.ID)},
+					{"workspace", string(project.WorkspaceID)},
 					{"path", project.Path},
 				}),
 			))
@@ -43,13 +49,17 @@ func newProjectAddCommand() *cobra.Command {
 	return cmd
 }
 
-func newProjectListCommand() *cobra.Command {
+func newProjectListCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List configured projects",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			registry := newCLIProjectRegistry()
+			registry, err := newCLIProjectRegistry(opts.workspace)
+			if err != nil {
+				return err
+			}
 			projects, err := registry.List()
 			if err != nil {
 				return err
@@ -65,6 +75,8 @@ func newProjectListCommand() *cobra.Command {
 					f.section("Project"),
 					f.keyValueLines([][2]string{
 						{"name", project.Name},
+						{"id", string(project.ID)},
+						{"workspace", string(project.WorkspaceID)},
 						{"path", project.Path},
 					}),
 				))
@@ -75,13 +87,17 @@ func newProjectListCommand() *cobra.Command {
 	return cmd
 }
 
-func newProjectRemoveCommand() *cobra.Command {
+func newProjectRemoveCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	cmd := &cobra.Command{
 		Use:   "remove <name>",
 		Short: "Remove a registered project",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			registry := newCLIProjectRegistry()
+			registry, err := newCLIProjectRegistry(opts.workspace)
+			if err != nil {
+				return err
+			}
 			if err := registry.Remove(args[0]); err != nil {
 				return err
 			}
@@ -94,4 +110,11 @@ func newProjectRemoveCommand() *cobra.Command {
 		},
 	}
 	return cmd
+}
+
+func projectCommandOptions(provided []*options) *options {
+	if len(provided) > 0 && provided[0] != nil {
+		return provided[0]
+	}
+	return &options{}
 }

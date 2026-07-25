@@ -27,6 +27,7 @@ import (
 	"github.com/diasYuri/agentflow/internal/core/run"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 // Request is the top-level input to the orchestrator. It carries
@@ -34,6 +35,8 @@ import (
 // and knobs that govern the multi-turn loop and the generator's
 // retry policy.
 type Request struct {
+	Workspace coreworkspace.Context
+
 	// Goal is the user's free-form description. Must be non-empty;
 	// empty goals are rejected up front.
 	Goal string
@@ -260,15 +263,15 @@ type PriorFailure struct {
 // `EventCounts` e `RecentEvents` vêm de events.jsonl
 // (filtrado por NodeID).
 type FailedNodeSummary struct {
-	NodeID  string
-	Kind    string
-	Status  string
+	NodeID   string
+	Kind     string
+	Status   string
 	Provider string
-	Model   string
+	Model    string
 
-	Error   string
-	Stderr  string
-	Stdout  string
+	Error    string
+	Stderr   string
+	Stdout   string
 	ExitCode *int
 
 	// Do spec: o que o LLM precisa ver para entender o que

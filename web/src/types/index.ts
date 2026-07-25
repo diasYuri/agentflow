@@ -1,6 +1,13 @@
 export interface Project {
+	id?: string;
+	workspace_id?: string;
 	name: string;
 	path: string;
+}
+
+export interface Workspace {
+	id: string;
+	name: string;
 }
 
 export interface PickFolderResponse {
@@ -10,6 +17,8 @@ export interface PickFolderResponse {
 
 export interface Session {
 	id: string;
+	workspace_id?: string;
+	project_id?: string;
 	project_name: string;
 	project_path: string;
 	title: string;
@@ -160,6 +169,9 @@ export type WorkflowRunStatus =
 
 export interface WorkflowRun {
 	id: string;
+	workspace_id?: string;
+	project_id?: string;
+	project_name?: string;
 	workflow: string;
 	run_dir: string;
 	status: WorkflowRunStatus;
@@ -185,6 +197,9 @@ export interface WorkflowRun {
 
 export interface RunWorkflowRequest {
 	workflow_ref: string;
+	workspace_id?: string;
+	project_id?: string;
+	project_name?: string;
 	inputs?: Record<string, unknown>;
 	vars?: Record<string, unknown>;
 	tag?: string;

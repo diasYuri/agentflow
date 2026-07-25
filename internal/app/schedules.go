@@ -13,6 +13,9 @@ import (
 // Schedule describes a workflow execution schedule persisted locally.
 type Schedule struct {
 	ID              string         `json:"id"`
+	WorkspaceID     string         `json:"workspace_id"`
+	ProjectID       string         `json:"project_id,omitempty"`
+	ProjectName     string         `json:"project_name,omitempty"`
 	WorkflowRef     string         `json:"workflow_ref"`
 	ScheduleType    string         `json:"schedule_type"`
 	Cron            string         `json:"cron,omitempty"`
@@ -119,6 +122,24 @@ func (r *ScheduleRegistry) List() ([]Schedule, error) {
 		return nil, err
 	}
 	return normalizeSchedules(schedules), nil
+}
+
+func (r *ScheduleRegistry) ListWorkspace(workspaceID string) ([]Schedule, error) {
+	schedules, err := r.List()
+	if err != nil {
+		return nil, err
+	}
+	workspaceID = strings.TrimSpace(workspaceID)
+	if workspaceID == "" {
+		workspaceID = "default"
+	}
+	filtered := make([]Schedule, 0, len(schedules))
+	for _, schedule := range schedules {
+		if schedule.WorkspaceID == workspaceID {
+			filtered = append(filtered, schedule)
+		}
+	}
+	return filtered, nil
 }
 
 // Add inserts a new schedule after normalizing it.
@@ -235,6 +256,12 @@ func normalizeSchedules(schedules []Schedule) []Schedule {
 
 func normalizeSchedule(schedule Schedule) Schedule {
 	schedule.ID = strings.TrimSpace(schedule.ID)
+	schedule.WorkspaceID = strings.TrimSpace(schedule.WorkspaceID)
+	if schedule.WorkspaceID == "" {
+		schedule.WorkspaceID = "default"
+	}
+	schedule.ProjectID = strings.TrimSpace(schedule.ProjectID)
+	schedule.ProjectName = strings.TrimSpace(schedule.ProjectName)
 	schedule.WorkflowRef = strings.TrimSpace(schedule.WorkflowRef)
 	schedule.ScheduleType = strings.TrimSpace(schedule.ScheduleType)
 	schedule.Cron = strings.TrimSpace(schedule.Cron)

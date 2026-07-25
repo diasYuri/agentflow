@@ -14,6 +14,7 @@ import (
 
 	"github.com/diasYuri/agentflow/internal/agentchannel/persistence"
 	"github.com/diasYuri/agentflow/internal/app"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 // ProjectResolver is the slice of app.ProjectRegistry that this
@@ -24,22 +25,28 @@ type ProjectResolver interface {
 	List() ([]app.Project, error)
 }
 
+type WorkspaceProjectResolver interface {
+	ResolveContext(context.Context, string, string) (coreworkspace.Context, error)
+}
+
 // Sessions is the service exposed to the HTTP layer.
 type Sessions struct {
-	sessions  *persistence.SessionRepository
-	messages  *persistence.MessageRepository
-	tools     *persistence.ToolCallRepository
-	approvals *persistence.ApprovalRepository
-	payloads  *persistence.PayloadStore
-	projects  ProjectResolver
-	now       func() time.Time
+	sessions   *persistence.SessionRepository
+	messages   *persistence.MessageRepository
+	tools      *persistence.ToolCallRepository
+	approvals  *persistence.ApprovalRepository
+	payloads   *persistence.PayloadStore
+	projects   ProjectResolver
+	workspaces WorkspaceProjectResolver
+	now        func() time.Time
 }
 
 // Options bundles dependencies for NewSessions.
 type Options struct {
-	DB       *persistence.DB
-	Projects ProjectResolver
-	Now      func() time.Time
+	DB         *persistence.DB
+	Projects   ProjectResolver
+	Workspaces WorkspaceProjectResolver
+	Now        func() time.Time
 }
 
 // NewSessions wires the service. Now is optional; time.Now is used by
@@ -48,20 +55,21 @@ func NewSessions(opts Options) (*Sessions, error) {
 	if opts.DB == nil {
 		return nil, errors.New("session: DB is required")
 	}
-	if opts.Projects == nil {
-		return nil, errors.New("session: ProjectResolver is required")
+	if opts.Projects == nil && opts.Workspaces == nil {
+		return nil, errors.New("session: project resolver is required")
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
 	return &Sessions{
-		sessions:  persistence.NewSessionRepository(opts.DB),
-		messages:  persistence.NewMessageRepository(opts.DB),
-		tools:     persistence.NewToolCallRepository(opts.DB),
-		approvals: persistence.NewApprovalRepository(opts.DB),
-		payloads:  persistence.NewPayloadStore(opts.DB),
-		projects:  opts.Projects,
-		now:       opts.Now,
+		sessions:   persistence.NewSessionRepository(opts.DB),
+		messages:   persistence.NewMessageRepository(opts.DB),
+		tools:      persistence.NewToolCallRepository(opts.DB),
+		approvals:  persistence.NewApprovalRepository(opts.DB),
+		payloads:   persistence.NewPayloadStore(opts.DB),
+		projects:   opts.Projects,
+		workspaces: opts.Workspaces,
+		now:        opts.Now,
 	}, nil
 }
 
@@ -74,6 +82,7 @@ var ErrEmptyContent = errors.New("session: message content is required")
 
 // CreateInput holds the fields needed to create a session.
 type CreateInput struct {
+	WorkspaceID         string
 	ProjectName         string
 	Title               string
 	Provider            string
@@ -92,21 +101,51 @@ type CreateInput struct {
 func (s *Sessions) Create(ctx context.Context, input CreateInput) (persistence.Session, error) {
 	projectName := strings.TrimSpace(input.ProjectName)
 	projectPath := ""
+	workspaceID := strings.TrimSpace(input.WorkspaceID)
+	projectID := ""
+	if workspaceID == "" {
+		workspaceID = string(coreworkspace.DefaultWorkspaceID)
+	}
 	if projectName == "" {
 		if strings.TrimSpace(input.ExternalKey) == "" {
 			return persistence.Session{}, errors.New("session: project is required")
 		}
 	} else {
-		project, err := s.projects.Resolve(projectName)
-		if err != nil {
-			return persistence.Session{}, fmt.Errorf("resolve project: %w", err)
+		if s.workspaces != nil {
+			resolved, err := s.workspaces.ResolveContext(ctx, workspaceID, projectName)
+			if err != nil {
+				if workspaceID != string(coreworkspace.DefaultWorkspaceID) || s.projects == nil {
+					return persistence.Session{}, fmt.Errorf("resolve project: %w", err)
+				}
+				project, legacyErr := s.projects.Resolve(projectName)
+				if legacyErr != nil {
+					return persistence.Session{}, fmt.Errorf("resolve project: %w", err)
+				}
+				projectName = project.Name
+				projectPath = project.Path
+			} else {
+				workspaceID = string(resolved.WorkspaceID)
+				projectID = string(resolved.ProjectID)
+				projectName = resolved.ProjectName
+				projectPath = resolved.Root
+			}
+		} else {
+			if workspaceID != string(coreworkspace.DefaultWorkspaceID) {
+				return persistence.Session{}, fmt.Errorf("resolve project: workspace %q is unavailable", workspaceID)
+			}
+			project, err := s.projects.Resolve(projectName)
+			if err != nil {
+				return persistence.Session{}, fmt.Errorf("resolve project: %w", err)
+			}
+			projectName = project.Name
+			projectPath = project.Path
 		}
-		projectName = project.Name
-		projectPath = project.Path
 	}
 	now := s.now().UTC()
 	session := persistence.Session{
 		ID:                  uuid.NewString(),
+		WorkspaceID:         workspaceID,
+		ProjectID:           projectID,
 		ProjectName:         projectName,
 		ProjectPath:         projectPath,
 		Title:               strings.TrimSpace(input.Title),
@@ -179,6 +218,10 @@ func (s *Sessions) Get(ctx context.Context, id string) (persistence.Session, err
 // returns every session, sorted by recency.
 func (s *Sessions) List(ctx context.Context, projectName string) ([]persistence.Session, error) {
 	return s.sessions.ListByProject(ctx, projectName)
+}
+
+func (s *Sessions) ListInWorkspace(ctx context.Context, workspaceID, projectName string) ([]persistence.Session, error) {
+	return s.sessions.ListByWorkspaceProject(ctx, workspaceID, projectName)
 }
 
 // Archive marks a session archived.

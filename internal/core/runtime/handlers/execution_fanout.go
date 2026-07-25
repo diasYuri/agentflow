@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"golang.org/x/sync/semaphore"
 
@@ -33,8 +32,6 @@ func (e *Executor) executeFanOut(
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErrorMu sync.Mutex
-	var firstErrorTime time.Time
-	var firstErrorIndex = len(items)
 	var firstErrorMessage string
 	cancelCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -62,9 +59,6 @@ func (e *Executor) executeFanOut(
 			_ = e.emitState(cancelCtx, state, startedEvent)
 			state.addTimeline(corerun.TimelineEntry{Timestamp: startedAt, Type: "node.instance.started", NodeID: node.ID, InstanceID: instanceID})
 			result := runItem(cancelCtx, index, item, instanceID)
-			if isFailure(result.Status) && result.Error != "" {
-				state.recordFirstError(result.Error)
-			}
 			completedAt := e.now()
 			completedEvent := corerun.Event{Type: eventForResult("node.instance.completed", "node.instance.failed", result.Status), NodeID: node.ID, InstanceID: instanceID}
 			if instanceEventPath != nil {
@@ -86,9 +80,7 @@ func (e *Executor) executeFanOut(
 			mu.Unlock()
 			if isFailure(result.Status) && result.Error != "" {
 				firstErrorMu.Lock()
-				if firstErrorMessage == "" || completedAt.Before(firstErrorTime) || (completedAt.Equal(firstErrorTime) && index < firstErrorIndex) {
-					firstErrorTime = completedAt
-					firstErrorIndex = index
+				if firstErrorMessage == "" {
 					firstErrorMessage = result.Error
 				}
 				firstErrorMu.Unlock()

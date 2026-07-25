@@ -20,6 +20,7 @@ func NewRootCommand() *cobra.Command {
 		Use:   "agentflow",
 		Short: "Run local YAML workflows for agent coding",
 	}
+	cmd.PersistentFlags().StringVar(&opts.workspace, "workspace", "", "workspace id or name (default when omitted)")
 	cmd.AddCommand(
 		newValidateCommand(opts),
 		newDryRunCommand(opts),
@@ -27,7 +28,8 @@ func NewRootCommand() *cobra.Command {
 		newGoalCommand(opts),
 		newGraphCommand(opts),
 		newMigrateCommand(),
-		newProjectCommand(),
+		newWorkspaceCommand(),
+		newProjectCommand(opts),
 		newDaemonCommand(opts),
 		newWorkflowCommand(opts),
 		newWebCommand(),

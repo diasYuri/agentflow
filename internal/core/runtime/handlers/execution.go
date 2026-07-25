@@ -51,6 +51,7 @@ func (e *Executor) execute(ctx context.Context, req ExecutionRequest) (Result, e
 		GoalText:              req.GoalText,
 		RefinedGoal:           req.RefinedGoal,
 		GeneratedWorkflowPath: req.GeneratedWorkflowPath,
+		Workspace:             req.Workspace.Normalize(),
 	})
 	if err != nil {
 		return Result{}, err
@@ -64,6 +65,7 @@ func (e *Executor) execute(ctx context.Context, req ExecutionRequest) (Result, e
 		}
 	}
 	state := newExecutionState(runID, req.Plan, req.Inputs, secrets, corerun.NewSecretMasker(secrets), now)
+	state.workspace = req.Workspace.Normalize()
 	state.workflowPath = req.WorkflowSourcePath
 	state.pause = req.Pause
 	state.tag = req.Tag

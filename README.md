@@ -82,6 +82,9 @@ After installing, run `agentflow doctor` to validate your environment.
 - `agentflow project add <name> <path>`: register a project.
 - `agentflow project list`: list registered projects.
 - `agentflow project remove <name>`: remove a project.
+- `agentflow workspace add <name>`: create an isolated workspace.
+- `agentflow workspace list`: list workspaces and their stable IDs.
+- `agentflow workspace remove <id-or-name>`: remove an empty non-default workspace.
 - `agentflow daemon start|stop|status`: control the local daemon.
 - `agentflow tui`: open the interactive terminal UI.
 - `agentflow web`: start the local AgentFlow web server (see [docs/web.md](docs/web.md)).
@@ -114,9 +117,13 @@ After installing, run `agentflow doctor` to validate your environment.
 
 AgentFlow is organized to separate intent, planning, and execution. That reduces coupling, makes maintenance easier, and keeps system behavior more predictable.
 
+The workspace isolation model and compatibility contract are documented in [docs/workspace-architecture.md](docs/workspace-architecture.md).
+
 - `cmd/agentflow/` and `cmd/agentflowd/` contain the application entrypoints.
 - `internal/cli/` turns commands and flags into explicit actions.
 - `internal/app/` coordinates use cases without depending on infrastructure details. `internal/app/goal/` is the goal-driven orchestrator that turns a free-form goal into a workflow.
+- `internal/bootstrap/` is the composition root for concrete adapters and runtime services.
+- `internal/core/workspace/` models stable workspace/project identity and execution context.
 - `internal/core/workflow/` models and validates the workflow DSL.
 - `internal/core/runtime/` executes the plan, tracks state, and handles failures.
 - `internal/daemon/` persists runs, exposes RPC, and keeps execution running in the background.
@@ -174,6 +181,7 @@ Goal runs are first-class runs: they show up in `agentflow workflow list` (filte
 - `--max-concurrency <n>`: override `execution.max_concurrency`.
 - `--working-dir <path>`: set the base execution directory.
 - `--project <name>`: resolve the workflow inside a registered project.
+- `--workspace <id-or-name>`: select the workspace; omitted values use the compatible `default` workspace.
 - `--codex-path <path>`, `--claude-path <path>`, `--pi-path <path>`: point to the provider binary.
 - `--log-format text|json`: control log format.
 - `--events-jsonl <path>`: write events as JSONL.

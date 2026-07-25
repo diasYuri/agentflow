@@ -19,7 +19,11 @@ func newValidateCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ref, err := refs.NewResolver(newCLIProjectRegistry()).Resolve(args[0], opts.project)
+			registry, err := newCLIProjectRegistry(opts.workspace)
+			if err != nil {
+				return err
+			}
+			ref, err := refs.NewResolver(registry).Resolve(args[0], opts.project)
 			if err != nil {
 				return err
 			}
@@ -50,7 +54,11 @@ func newGraphCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ref, err := refs.NewResolver(newCLIProjectRegistry()).Resolve(args[0], local.project)
+			registry, err := newCLIProjectRegistry(local.workspace)
+			if err != nil {
+				return err
+			}
+			ref, err := refs.NewResolver(registry).Resolve(args[0], local.project)
 			if err != nil {
 				return err
 			}

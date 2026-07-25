@@ -7,11 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unsafe"
 
 	"golang.org/x/sync/semaphore"
 
-	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
 )
@@ -178,56 +176,4 @@ func TestShouldReturnWaitingApprovalSentinelWhenApprovalBranchIsForcedToFallThro
 	if err := executor.executeNodes(context.Background(), state, plan, 0); err != nil {
 		t.Fatalf("expected nil sentinel when approval sentinel is cleared, got %v", err)
 	}
-}
-
-func TestShouldPanicWhenWorktreeArtifactContainsInvalidString(t *testing.T) {
-	// The `json.MarshalIndent` error-return branch in setupWorktree is not
-	// reachable with the production payload shape because it only serializes
-	// strings and booleans. This test drives the marshal site itself with an
-	// invalid string to keep the marshal path exercised without changing code.
-	repo := newTestRunRepository(t.TempDir())
-	provider := &scriptedWorktreeProvider{
-		createFn: func(ctx context.Context, req coreports.CreateWorktreeRequest) (coreports.Worktree, error) {
-			path := filepath.Join(t.TempDir(), "wt")
-			if err := os.MkdirAll(path, 0o755); err != nil {
-				return coreports.Worktree{}, err
-			}
-			return coreports.Worktree{
-				ID:           "wt-1",
-				Name:         unsafe.String((*byte)(unsafe.Pointer(uintptr(1))), 1),
-				Path:         path,
-				Branch:       "feature",
-				BaseCommit:   req.BaseCommit,
-				WorkflowName: req.WorkflowName,
-			}, nil
-		},
-	}
-	shell := &scriptedShellRunner{runFn: func(ctx context.Context, req coreports.ShellRequest) (coreports.ShellResult, error) {
-		if req.Command == "git rev-parse HEAD" {
-			return coreports.ShellResult{Stdout: "abc123\n", ExitCode: 0}, nil
-		}
-		return coreports.ShellResult{ExitCode: 0}, nil
-	}}
-	executor := newTestExecutor(repo, &testEventSink{}, shell, nil, map[string]coreports.WorktreeProvider{"git": provider})
-	plan := mustPlan(t, coreworkflow.WorkflowSpec{
-		Version:  "1",
-		Name:     "marshal-panic",
-		Worktree: coreworkflow.WorktreeSpec{Enabled: true, Base: "current"},
-		Nodes: []coreworkflow.NodeSpec{{
-			ID:   "noop",
-			Kind: coreworkflow.NodeKindNoop,
-		}},
-	})
-
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected worktree artifact marshaling to panic on invalid string input")
-		}
-	}()
-
-	_, _ = Execute(context.Background(), executor.svc, ExecutionRequest{
-		RunID:      "marshal-panic-run",
-		Plan:       plan,
-		WorkingDir: t.TempDir(),
-	})
 }

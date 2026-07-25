@@ -78,7 +78,7 @@ func TestDaemon_WorkflowSubmitAndQuery(t *testing.T) {
 	pollWorkflowStatus(t, h, runID, "success", 15*time.Second)
 
 	// List should contain the run
-	res = h.Run("workflow", "list", "--no-color")
+	res = h.Run("workflow", "runs", "--no-color")
 	res.AssertSuccess(t)
 	if !strings.Contains(res.Stdout, runID) {
 		t.Fatalf("expected run %s in list output:\n%s", runID, res.Stdout)

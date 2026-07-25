@@ -3,7 +3,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/diasYuri/agentflow/internal/app"
+	"github.com/diasYuri/agentflow/internal/bootstrap"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
 	"github.com/diasYuri/agentflow/internal/workflowctl/paths"
 )
@@ -38,7 +38,7 @@ func addInteractiveFlags(cmd *cobra.Command, opts *options) {
 }
 
 func buildUseCase(opts *options) (*runworkflow.RunWorkflowUseCase, error) {
-	return app.NewRunWorkflowUseCase(app.RuntimeOptions{
+	return bootstrap.NewRunWorkflowUseCase(bootstrap.RuntimeOptions{
 		CodexPath:        opts.codexPath,
 		ClaudePath:       opts.claudePath,
 		PiPath:           opts.piPath,

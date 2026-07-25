@@ -43,18 +43,23 @@ func (r *SessionRepository) Create(ctx context.Context, session Session) (Sessio
 	if strings.TrimSpace(session.Source) == "" {
 		session.Source = "web"
 	}
+	if strings.TrimSpace(session.WorkspaceID) == "" {
+		session.WorkspaceID = "default"
+	}
 	metaJSON, err := encodeMetadata(session.Metadata)
 	if err != nil {
 		return Session{}, err
 	}
 	_, err = r.db.ExecContext(ctx, `
 INSERT INTO sessions (
-    id, project_name, project_path, title, status, provider, model,
+    id, workspace_id, project_id, project_name, project_path, title, status, provider, model,
     source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id,
     created_at, updated_at, last_message_at, metadata
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session.ID,
+		session.WorkspaceID,
+		nullableString(session.ProjectID),
 		session.ProjectName,
 		session.ProjectPath,
 		nullableString(session.Title),
@@ -101,6 +106,13 @@ FROM sessions WHERE external_key = ?`, externalKey)
 // most recently active first. An empty project name returns every
 // session in the database.
 func (r *SessionRepository) ListByProject(ctx context.Context, projectName string) ([]Session, error) {
+	return r.ListByWorkspaceProject(ctx, "default", projectName)
+}
+
+func (r *SessionRepository) ListByWorkspaceProject(ctx context.Context, workspaceID, projectName string) ([]Session, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		workspaceID = "default"
+	}
 	var (
 		rows *sql.Rows
 		err  error
@@ -108,13 +120,13 @@ func (r *SessionRepository) ListByProject(ctx context.Context, projectName strin
 	if strings.TrimSpace(projectName) == "" {
 		rows, err = r.db.QueryContext(ctx, `
 SELECT `+sessionColumns+`
-FROM sessions
-ORDER BY COALESCE(last_message_at, updated_at) DESC, created_at DESC`)
+FROM sessions WHERE workspace_id = ?
+ORDER BY COALESCE(last_message_at, updated_at) DESC, created_at DESC`, workspaceID)
 	} else {
 		rows, err = r.db.QueryContext(ctx, `
 SELECT `+sessionColumns+`
-FROM sessions WHERE project_name = ? AND project_name IS NOT NULL AND project_name <> ''
-ORDER BY COALESCE(last_message_at, updated_at) DESC, created_at DESC`, projectName)
+FROM sessions WHERE workspace_id = ? AND project_name = ? AND project_name IS NOT NULL AND project_name <> ''
+ORDER BY COALESCE(last_message_at, updated_at) DESC, created_at DESC`, workspaceID, projectName)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
@@ -133,8 +145,15 @@ ORDER BY COALESCE(last_message_at, updated_at) DESC, created_at DESC`, projectNa
 
 // SetProject binds a previously pending session to a concrete project.
 func (r *SessionRepository) SetProject(ctx context.Context, id, projectName, projectPath string) error {
+	return r.SetWorkspaceProject(ctx, id, "default", "", projectName, projectPath)
+}
+
+func (r *SessionRepository) SetWorkspaceProject(ctx context.Context, id, workspaceID, projectID, projectName, projectPath string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("persistence: session id is required")
+	}
+	if strings.TrimSpace(workspaceID) == "" {
+		workspaceID = "default"
 	}
 	if strings.TrimSpace(projectName) == "" {
 		return errors.New("persistence: project_name is required")
@@ -142,8 +161,8 @@ func (r *SessionRepository) SetProject(ctx context.Context, id, projectName, pro
 	if strings.TrimSpace(projectPath) == "" {
 		return errors.New("persistence: project_path is required")
 	}
-	res, err := r.db.ExecContext(ctx, `UPDATE sessions SET project_name = ?, project_path = ?, updated_at = ? WHERE id = ?`,
-		projectName, projectPath, time.Now().UTC().Format(time.RFC3339Nano), id)
+	res, err := r.db.ExecContext(ctx, `UPDATE sessions SET workspace_id = ?, project_id = ?, project_name = ?, project_path = ?, updated_at = ? WHERE id = ?`,
+		workspaceID, nullableString(projectID), projectName, projectPath, time.Now().UTC().Format(time.RFC3339Nano), id)
 	if err != nil {
 		return err
 	}
@@ -197,13 +216,15 @@ func (r *SessionRepository) Delete(ctx context.Context, id string) error {
 func scanSession(scanner rowScanner) (Session, error) {
 	var (
 		session Session
-		projectName, projectPath, title, provider, model, source, externalKey,
+		projectID, projectName, projectPath, title, provider, model, source, externalKey,
 		externalWorkspaceID, externalChannelID, externalThreadID, externalUserID,
 		lastMessageAt, metaStr sql.NullString
 		createdAt, updatedAt string
 	)
 	if err := scanner.Scan(
 		&session.ID,
+		&session.WorkspaceID,
+		&projectID,
 		&projectName,
 		&projectPath,
 		&title,
@@ -225,6 +246,12 @@ func scanSession(scanner rowScanner) (Session, error) {
 			return Session{}, ErrSessionNotFound
 		}
 		return Session{}, err
+	}
+	if session.WorkspaceID == "" {
+		session.WorkspaceID = "default"
+	}
+	if projectID.Valid {
+		session.ProjectID = projectID.String
 	}
 	if projectName.Valid {
 		session.ProjectName = projectName.String
@@ -294,7 +321,7 @@ type rowScanner interface {
 }
 
 const sessionColumns = `
-id, project_name, project_path, title, status, provider, model,
+id, workspace_id, project_id, project_name, project_path, title, status, provider, model,
 source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id,
 created_at, updated_at, last_message_at, metadata`
 

@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { useStore } from "@/lib/store";
 import { cn, formatDate, formatTime } from "@/lib/utils";
 import type {
 	WorkflowArtifact,
@@ -76,6 +77,7 @@ const statusColors: Record<string, string> = {
 
 export function DashboardView() {
 	const queryClient = useQueryClient();
+	const selectedWorkspace = useStore((state) => state.selectedWorkspace);
 	const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 	const [globalFilter, setGlobalFilter] = useState("");
 	const [statusFilter, setStatusFilter] = useState<WorkflowRunStatus | "all">(
@@ -87,8 +89,8 @@ export function DashboardView() {
 		isLoading,
 		error,
 	} = useQuery({
-		queryKey: ["workflow-runs"],
-		queryFn: api.workflowRuns.list,
+		queryKey: ["workflow-runs", selectedWorkspace],
+		queryFn: () => api.workflowRuns.list(selectedWorkspace),
 		refetchInterval: 5_000,
 	});
 

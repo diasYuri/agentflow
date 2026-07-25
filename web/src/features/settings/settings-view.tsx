@@ -1,6 +1,6 @@
 import { api } from "@/lib/api";
-import { clearPersistedToken } from "@/lib/utils";
 import { useStore } from "@/lib/store";
+import { clearPersistedToken } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Settings } from "lucide-react";
 

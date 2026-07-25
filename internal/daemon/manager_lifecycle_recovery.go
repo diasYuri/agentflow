@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/diasYuri/agentflow/internal/app"
+	"github.com/diasYuri/agentflow/internal/bootstrap"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 )
 
@@ -202,7 +202,7 @@ func (m *Manager) startResumedService(runID string, req *RunWorkflowRequest) (Wo
 		return WorkflowRun{}, fmt.Errorf("workflow run %q has no persisted request", runID)
 	}
 	runRoot := firstNonEmpty(req.RunRoot, req.OutputDir, m.cfg.RunRoot)
-	uc, err := app.NewRunWorkflowUseCase(app.RuntimeOptions{
+	uc, err := bootstrap.NewRunWorkflowUseCase(bootstrap.RuntimeOptions{
 		CodexPath:        firstNonEmpty(req.CodexPath, m.cfg.CodexPath, os.Getenv("AGENTFLOW_CODEX_PATH")),
 		ClaudePath:       firstNonEmpty(req.ClaudePath, m.cfg.ClaudePath, os.Getenv("AGENTFLOW_CLAUDE_PATH")),
 		PiPath:           firstNonEmpty(req.PiPath, m.cfg.PiPath, os.Getenv("AGENTFLOW_PI_PATH")),

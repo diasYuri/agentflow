@@ -66,6 +66,7 @@ func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResu
 		return handlers.Execute(ctx, svc, handlers.ExecutionRequest{
 			ResumeRunID: opts.ResumeRunID,
 			WorkingDir:  opts.WorkingDir,
+			Workspace:   opts.Workspace,
 			Pause:       opts.Pause,
 			Tag:         opts.Tag,
 			Source:      opts.Source,
@@ -86,6 +87,7 @@ func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResu
 		Plan:                  prepared.plan,
 		Inputs:                prepared.resolvedInputs,
 		WorkingDir:            opts.WorkingDir,
+		Workspace:             opts.Workspace,
 		Pause:                 opts.Pause,
 		Tag:                   opts.Tag,
 		Source:                opts.Source,

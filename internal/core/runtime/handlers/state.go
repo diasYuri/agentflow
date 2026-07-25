@@ -9,10 +9,12 @@ import (
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type ExecutionState struct {
 	runID                 string
+	workspace             coreworkspace.Context
 	workflowPath          string
 	plan                  coreworkflow.ExecutionPlan
 	inputs                map[string]any
@@ -150,7 +152,12 @@ func (s *ExecutionState) evalContext(index *int, total *int, item any) coreworkf
 	}
 	return coreworkflow.EvalContext{
 		Inputs: s.inputs, Vars: s.vars, Secrets: s.secrets, Nodes: s.mergedNodes(), Item: item, Index: index, Total: total,
-		Run: map[string]any{"id": s.runID, "workflow": s.plan.Workflow.Name},
+		Run: map[string]any{
+			"id":           s.runID,
+			"workflow":     s.plan.Workflow.Name,
+			"workspace_id": s.workspace.WorkspaceID,
+			"project_id":   s.workspace.ProjectID,
+		},
 	}
 }
 
@@ -190,6 +197,7 @@ func (s *ExecutionState) mergedNodes() map[string]any {
 func (s *ExecutionState) spawn(plan coreworkflow.ExecutionPlan, path []string) *ExecutionState {
 	return &ExecutionState{
 		runID:                 s.runID,
+		workspace:             s.workspace,
 		workflowPath:          s.workflowPath,
 		plan:                  plan,
 		inputs:                s.inputs,

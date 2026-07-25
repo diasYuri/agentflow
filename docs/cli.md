@@ -39,6 +39,8 @@ Em [`internal/cli/root.go`](/Users/yuri/git/diasYuri/agentflow/internal/cli/root
 - `workflow schedule list`: lista os agendamentos locais.
 - `workflow schedule remove <id>`: remove um agendamento e desinstala o dispatcher quando não restarem schedules.
 - `daemon start|stop|status`: controla o processo `agentflowd`.
+- `workspace add|list|remove`: gerencia namespaces isolados com IDs estáveis. A flag global `--workspace <id-ou-nome>` seleciona o namespace e usa `default` quando omitida.
+- `project add|list|remove`: gerencia projetos dentro do workspace selecionado; `--project` continua compatível.
 - `tui`: lança a interface terminal interativa (TUI). Aceita `--workflow`, `--run`, `--daemon`, `--no-mouse` e `--theme`. Veja [`docs/tui.md`](docs/tui.md) para detalhes completos.
 - `web`: sobe o servidor local AgentFlow Web em `127.0.0.1`. Aceita `--host`, `--port`, `--no-open`, `--dev-assets`, `--daemon`, `--root` e `--token`. Veja [`docs/web.md`](docs/web.md).
 
@@ -61,11 +63,13 @@ As entradas são combinadas nesta ordem:
 3. `--var key=value` injeta variáveis separadas para o workflow;
 4. `--max-concurrency` sobrescreve `execution.max_concurrency` quando informado;
 5. `--working-dir` define o diretório base da execução;
-6. `--codex-path` aponta para o binário `codex` usado pelo provider `codex`.
-7. `--claude-path` aponta para o binário `claude` usado pelo provider `claude`.
-8. `--pi-path` aponta para o binário `pi` usado pelo provider `pi`.
-9. `--tag <name>` atribui um nome amigável opcional ao run. A tag é exibida em `workflow runs`, `workflow status` e preservada nos artefatos do run.
-10. `--allow-unhealthy-provider` desativa o gate do circuit breaker do daemon: o run é iniciado mesmo se algum provider usado pelo workflow estiver com circuito aberto. Por padrão o run entra em `paused` com `pause_reason = "unhealthy_provider"`. Use com cuidado.
+6. `--workspace` seleciona o namespace de runs, sessões e schedules; o padrão é `default`.
+7. `--project` resolve nome ou ID somente dentro do workspace selecionado.
+8. `--codex-path` aponta para o binário `codex` usado pelo provider `codex`.
+9. `--claude-path` aponta para o binário `claude` usado pelo provider `claude`.
+10. `--pi-path` aponta para o binário `pi` usado pelo provider `pi`.
+11. `--tag <name>` atribui um nome amigável opcional ao run. A tag é exibida em `workflow runs`, `workflow status` e preservada nos artefatos do run.
+12. `--allow-unhealthy-provider` desativa o gate do circuit breaker do daemon: o run é iniciado mesmo se algum provider usado pelo workflow estiver com circuito aberto. Por padrão o run entra em `paused` com `pause_reason = "unhealthy_provider"`. Use com cuidado.
 
 Quando a execução vai para o daemon, esses caminhos são enviados na requisição do run. Ao iniciar o `agentflowd`, a CLI também propaga `--codex-path` como `AGENTFLOW_CODEX_PATH`, `--claude-path` como `AGENTFLOW_CLAUDE_PATH` e `--pi-path` como `AGENTFLOW_PI_PATH`. Se o caminho do Claude ou do Pi não for informado, os adapters ainda podem resolver `CLAUDE_PATH`, `PI_PATH` ou o binário correspondente no `PATH`.
 

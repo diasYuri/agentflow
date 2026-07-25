@@ -10,16 +10,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/spf13/cobra"
 
-	"github.com/diasYuri/agentflow/internal/app"
+	"github.com/diasYuri/agentflow/internal/agentv2"
 	"github.com/diasYuri/agentflow/internal/app/goal"
 	"github.com/diasYuri/agentflow/internal/app/goal/observer"
-	"github.com/diasYuri/agentflow/internal/agentv2"
-	"github.com/diasYuri/agentflow/internal/daemon"
+	"github.com/diasYuri/agentflow/internal/bootstrap"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
+	"github.com/diasYuri/agentflow/internal/daemon"
 	tuigoal "github.com/diasYuri/agentflow/internal/tui/goal"
 	"github.com/diasYuri/agentflow/internal/workflowctl/inputs"
 )
@@ -108,11 +109,18 @@ func runGoal(cmd *cobra.Command, args []string, opts *options) error {
 	if err != nil {
 		return fmt.Errorf("resolve run root: %w", err)
 	}
+	scope, err := resolveWorkspaceContext(ctx, opts)
+	if err != nil {
+		return err
+	}
+	if scope.WorkspaceID != coreworkspace.DefaultWorkspaceID {
+		runRoot = filepath.Join(filepath.Dir(runRoot), "workspaces", string(scope.WorkspaceID), "runs")
+	}
 
 	// Build the orchestrator. The provider registry is keyed by
 	// the same names the runtime uses; the orchestrator picks
 	// the entry matching opts.goalOrchestrator.
-	registry := app.AgentV2Providers(app.RuntimeOptions{
+	registry := bootstrap.AgentV2Providers(bootstrap.RuntimeOptions{
 		CodexPath:        opts.codexPath,
 		ClaudePath:       opts.claudePath,
 		PiPath:           opts.piPath,
@@ -162,6 +170,7 @@ func runGoal(cmd *cobra.Command, args []string, opts *options) error {
 	}
 
 	req := goal.Request{
+		Workspace:          scope,
 		Goal:               goalText,
 		Provider:           opts.goalOrchestrator,
 		Model:              opts.goalModel,
@@ -609,7 +618,8 @@ func (e *cliDaemonHealEnroller) EnrollHeal(req goal.Request, res *goal.Result) e
 	// block the fallback path.
 	probeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := e.client.WorkflowStatus(probeCtx, res.RunID); err != nil {
+	runStatus, err := e.client.WorkflowStatus(probeCtx, res.RunID)
+	if err != nil {
 		return fmt.Errorf("daemon unavailable: %w", err)
 	}
 	// Build the heal job. The daemon's HealJob
@@ -625,6 +635,8 @@ func (e *cliDaemonHealEnroller) EnrollHeal(req goal.Request, res *goal.Result) e
 	job := daemon.HealJob{
 		Version:         1,
 		RunID:           res.RunID,
+		WorkspaceID:     runStatus.Run.WorkspaceID,
+		ProjectID:       runStatus.Run.ProjectID,
 		GoalText:        goalText,
 		RefinedSummary:  refined,
 		MaxRounds:       maxRounds,

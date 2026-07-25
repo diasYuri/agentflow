@@ -2,9 +2,9 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { invalidateConversationQueries } from "@/lib/query-utils";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, AtSign, ChevronDown, Mic } from "lucide-react";
 import { useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 
 export function Composer({
 	sessionId,
@@ -23,18 +23,14 @@ export function Composer({
 		if (!text || sending) return;
 		setSending(true);
 		try {
-				await api.sessions.appendMessage(sessionId, {
-					role: "user",
-					content: text,
-				});
-				await invalidateConversationQueries(
-					queryClient,
-					sessionId,
-					projectName,
-				);
-				setContent("");
-				textareaRef.current?.focus();
-			} catch (err) {
+			await api.sessions.appendMessage(sessionId, {
+				role: "user",
+				content: text,
+			});
+			await invalidateConversationQueries(queryClient, sessionId, projectName);
+			setContent("");
+			textareaRef.current?.focus();
+		} catch (err) {
 			alert(String(err));
 		} finally {
 			setSending(false);

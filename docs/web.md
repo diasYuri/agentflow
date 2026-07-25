@@ -97,6 +97,12 @@ adds it before calling the provider.
 | GET    | `/api/v1/health`                    | none | `{status, version, started_at, daemon_mode}`        |
 | GET    | `/api/v1/settings`                  | yes  | Subset of merged settings safe for the browser      |
 | GET    | `/api/v1/projects`                  | yes  | List registered projects                            |
+| GET    | `/api/v1/workspaces`                | yes  | List workspaces and stable IDs                      |
+| POST   | `/api/v1/workspaces`                | yes  | Create a workspace                                  |
+| GET    | `/api/v1/workspaces/{id}`           | yes  | Resolve a workspace by ID or name                   |
+| DELETE | `/api/v1/workspaces/{id}`           | yes  | Remove an empty non-default workspace               |
+| GET    | `/api/v1/workspaces/{id}/projects`  | yes  | List projects in a workspace                        |
+| POST   | `/api/v1/workspaces/{id}/projects`  | yes  | Create a project in a workspace                     |
 | GET    | `/api/v1/projects/{name}`           | yes  | Get project details                                 |
 | GET    | `/api/v1/projects/{name}/sessions`  | yes  | List project sessions                               |
 | POST   | `/api/v1/projects/{name}/sessions`  | yes  | Create a new session                                |

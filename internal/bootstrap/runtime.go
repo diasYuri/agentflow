@@ -1,4 +1,4 @@
-package app
+package bootstrap
 
 import (
 	"context"
@@ -40,8 +40,8 @@ type RuntimeOptions struct {
 	// future caller accidentally sets EventWriter, the
 	// TUI stays clean.
 	DisableStdoutSink bool
-	RunRoot          string
-	Workflows        ports.WorkflowRepository
+	RunRoot           string
+	Workflows         ports.WorkflowRepository
 }
 
 // NewProviderHealthRegistry builds a *MultiProviderHealth from the

@@ -11,7 +11,7 @@ import (
 
 	"github.com/thejerf/suture/v4"
 
-	"github.com/diasYuri/agentflow/internal/app"
+	"github.com/diasYuri/agentflow/internal/bootstrap"
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 )
 
@@ -62,7 +62,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		return err
 	}
 	defer store.Close()
-	health := app.NewProviderHealthRegistry(app.RuntimeOptions{
+	health := bootstrap.NewProviderHealthRegistry(bootstrap.RuntimeOptions{
 		CodexPath:        firstNonEmpty(cfg.CodexPath, os.Getenv("AGENTFLOW_CODEX_PATH")),
 		ClaudePath:       firstNonEmpty(cfg.ClaudePath, os.Getenv("AGENTFLOW_CLAUDE_PATH")),
 		PiPath:           firstNonEmpty(cfg.PiPath, os.Getenv("AGENTFLOW_PI_PATH")),

@@ -7,6 +7,8 @@ package persistence
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL DEFAULT 'default',
+    project_id TEXT,
     project_name TEXT,
     project_path TEXT,
     title TEXT,

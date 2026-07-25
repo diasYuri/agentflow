@@ -4,12 +4,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newWorkflowCancelCommand() *cobra.Command {
+func newWorkflowCancelCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	return &cobra.Command{
 		Use:   "cancel <id>",
 		Short: "Cancel a running workflow",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			resp, err := newDaemonClient("").CancelWorkflow(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -20,7 +24,8 @@ func newWorkflowCancelCommand() *cobra.Command {
 	}
 }
 
-func newWorkflowPauseCommand() *cobra.Command {
+func newWorkflowPauseCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	return &cobra.Command{
 		Use:   "pause <id>",
 		Short: "Request a graceful pause of a workflow run",
@@ -29,6 +34,9 @@ func newWorkflowPauseCommand() *cobra.Command {
 			"Use resume to continue from the checkpoint.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			resp, err := newDaemonClient("").PauseWorkflow(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -39,7 +47,8 @@ func newWorkflowPauseCommand() *cobra.Command {
 	}
 }
 
-func newWorkflowResumeCommand() *cobra.Command {
+func newWorkflowResumeCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	return &cobra.Command{
 		Use:   "resume <id>",
 		Short: "Resume a paused workflow run from its checkpoint",
@@ -48,6 +57,9 @@ func newWorkflowResumeCommand() *cobra.Command {
 			"Inputs and vars are reused from the original request; no overrides are accepted to keep results reproducible.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			resp, err := newDaemonClient("").ResumeWorkflow(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -58,13 +70,17 @@ func newWorkflowResumeCommand() *cobra.Command {
 	}
 }
 
-func newWorkflowApproveCommand() *cobra.Command {
+func newWorkflowApproveCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	return &cobra.Command{
 		Use:   "approve <id>",
 		Short: "Approve a workflow run waiting on human decision",
 		Long:  "Resume a run that is waiting in the approval state. The run must be in wait_approval.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			resp, err := newDaemonClient("").ApproveWorkflow(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -75,13 +91,17 @@ func newWorkflowApproveCommand() *cobra.Command {
 	}
 }
 
-func newWorkflowRejectCommand() *cobra.Command {
+func newWorkflowRejectCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	return &cobra.Command{
 		Use:   "reject <id>",
 		Short: "Reject a workflow run waiting on human decision",
 		Long:  "Fail a run that is waiting in the approval state. The run must be in wait_approval.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			resp, err := newDaemonClient("").RejectWorkflow(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -92,7 +112,8 @@ func newWorkflowRejectCommand() *cobra.Command {
 	}
 }
 
-func newWorkflowSummaryCommand() *cobra.Command {
+func newWorkflowSummaryCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	var outputFormat string
 	var noColor bool
 	cmd := &cobra.Command{
@@ -100,6 +121,9 @@ func newWorkflowSummaryCommand() *cobra.Command {
 		Short: "Show workflow run summary",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			resp, err := newDaemonClient("").WorkflowSummary(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -112,7 +136,8 @@ func newWorkflowSummaryCommand() *cobra.Command {
 	return cmd
 }
 
-func newWorkflowTimelineCommand() *cobra.Command {
+func newWorkflowTimelineCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	var outputFormat string
 	var noColor bool
 	var cursor int
@@ -122,6 +147,9 @@ func newWorkflowTimelineCommand() *cobra.Command {
 		Short: "Show workflow run timeline",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			resp, err := newDaemonClient("").WorkflowTimeline(cmd.Context(), args[0], cursor, limit)
 			if err != nil {
 				return err
@@ -136,7 +164,8 @@ func newWorkflowTimelineCommand() *cobra.Command {
 	return cmd
 }
 
-func newWorkflowInspectCommand() *cobra.Command {
+func newWorkflowInspectCommand(provided ...*options) *cobra.Command {
+	opts := projectCommandOptions(provided)
 	var outputFormat string
 	var noColor bool
 	cmd := &cobra.Command{
@@ -144,6 +173,9 @@ func newWorkflowInspectCommand() *cobra.Command {
 		Short: "Inspect workflow run diagnostics",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := authorizeRunWorkspace(cmd.Context(), opts, args[0]); err != nil {
+				return err
+			}
 			resp, err := newDaemonClient("").WorkflowInspect(cmd.Context(), args[0])
 			if err != nil {
 				return err

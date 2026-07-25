@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { useStore } from "@/lib/store";
 import { cn, formatDate, formatTime } from "@/lib/utils";
 import type {
 	WorkflowDefinition,
@@ -37,6 +38,7 @@ type EditorView = "yaml" | "graph";
 
 export function WorkflowView() {
 	const queryClient = useQueryClient();
+	const selectedWorkspace = useStore((state) => state.selectedWorkspace);
 	const [mode, setMode] = useState<ViewMode>("list");
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [editorView, setEditorView] = useState<EditorView>("yaml");
@@ -44,7 +46,7 @@ export function WorkflowView() {
 	const [error, setError] = useState<string | null>(null);
 
 	const { data: workflows = [], isLoading } = useQuery({
-		queryKey: ["workflow-definitions"],
+		queryKey: ["workflow-definitions", selectedWorkspace],
 		queryFn: api.workflows.list,
 	});
 	const selected = useMemo(
@@ -52,7 +54,7 @@ export function WorkflowView() {
 		[workflows, selectedId],
 	);
 	const { data: selectedDetail, isLoading: isLoadingDetail } = useQuery({
-		queryKey: ["workflow-definition", selectedId],
+		queryKey: ["workflow-definition", selectedWorkspace, selectedId],
 		queryFn: () => api.workflows.get(selectedId ?? ""),
 		enabled: mode === "list" && selectedId !== null,
 	});
@@ -231,6 +233,7 @@ function WorkflowDetail({
 	error: string | null;
 }) {
 	const queryClient = useQueryClient();
+	const selectedWorkspace = useStore((state) => state.selectedWorkspace);
 	const [inputValues, setInputValues] = useState<Record<string, string>>({});
 	const [runError, setRunError] = useState<string | null>(null);
 	const [startedRunId, setStartedRunId] = useState<string | null>(null);
@@ -260,6 +263,7 @@ function WorkflowDetail({
 			if (!detail) throw new Error("Workflow definition is not loaded");
 			return api.workflowRuns.run({
 				workflow_ref: detail.id,
+				workspace_id: selectedWorkspace,
 				inputs: coerceInputs(inputs, inputValues),
 			});
 		},

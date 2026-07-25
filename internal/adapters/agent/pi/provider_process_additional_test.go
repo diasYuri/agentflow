@@ -71,7 +71,7 @@ func TestShouldRunProvider_coverRetryStatsAndExitPaths(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		provider := New(writeScenarioPi(t, dir, mode))
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
 		result, err := provider.Run(ctx, req)

@@ -73,6 +73,8 @@ func (db *DB) migrate(ctx context.Context) error {
 
 func (db *DB) applySchemaUpgrades(ctx context.Context) error {
 	columns := map[string]string{
+		"workspace_id":          "TEXT NOT NULL DEFAULT 'default'",
+		"project_id":            "TEXT",
 		"source":                "TEXT NOT NULL DEFAULT 'web'",
 		"external_key":          "TEXT",
 		"external_workspace_id": "TEXT",
@@ -98,6 +100,12 @@ func (db *DB) applySchemaUpgrades(ctx context.Context) error {
 	if _, err := db.sql.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_external_key ON sessions(external_key) WHERE external_key IS NOT NULL`); err != nil {
 		return fmt.Errorf("create sessions external key index: %w", err)
 	}
+	if _, err := db.sql.ExecContext(ctx, `DROP INDEX IF EXISTS idx_sessions_project`); err != nil {
+		return fmt.Errorf("drop sessions project index: %w", err)
+	}
+	if _, err := db.sql.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(workspace_id, project_name, created_at DESC)`); err != nil {
+		return fmt.Errorf("create sessions project index: %w", err)
+	}
 	return nil
 }
 
@@ -120,6 +128,8 @@ func (db *DB) ensureNullableSessionProject(ctx context.Context) error {
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE sessions_new (
     id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL DEFAULT 'default',
+    project_id TEXT,
     project_name TEXT,
     project_path TEXT,
     title TEXT,
@@ -140,12 +150,12 @@ func (db *DB) ensureNullableSessionProject(ctx context.Context) error {
 		return fmt.Errorf("create nullable sessions table: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions_new (
-    id, project_name, project_path, title, status, provider, model,
+    id, workspace_id, project_id, project_name, project_path, title, status, provider, model,
     source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id,
     created_at, updated_at, last_message_at, metadata
 )
 SELECT
-    id, project_name, project_path, title, status, provider, model,
+    id, workspace_id, project_id, project_name, project_path, title, status, provider, model,
     source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id,
     created_at, updated_at, last_message_at, metadata
 FROM sessions`); err != nil {
@@ -157,7 +167,7 @@ FROM sessions`); err != nil {
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE sessions_new RENAME TO sessions`); err != nil {
 		return fmt.Errorf("rename sessions table: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_name, created_at DESC)`); err != nil {
+	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(workspace_id, project_name, created_at DESC)`); err != nil {
 		return fmt.Errorf("recreate sessions project index: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status)`); err != nil {

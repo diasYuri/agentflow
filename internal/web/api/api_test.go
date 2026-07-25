@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -56,6 +57,52 @@ func TestCreateProjectEndpoint(t *testing.T) {
 	}
 	if got.Name != "new-project" || got.Path != "/tmp/new-project" {
 		t.Fatalf("unexpected project: %+v", got)
+	}
+}
+
+func TestWorkspaceProjectEndpointsAreIsolated(t *testing.T) {
+	_, mux, _ := newTestService(t)
+	create := doReq(t, mux, http.MethodPost, "/api/v1/workspaces", map[string]any{"name": "team"})
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create workspace: status=%d body=%s", create.Code, create.Body.String())
+	}
+	var workspace api.WorkspaceResponse
+	if err := json.Unmarshal(create.Body.Bytes(), &workspace); err != nil {
+		t.Fatalf("decode workspace: %v", err)
+	}
+	createProject := doReq(t, mux, http.MethodPost, "/api/v1/workspaces/"+workspace.ID+"/projects", map[string]any{
+		"name": "demo",
+		"path": t.TempDir(),
+	})
+	if createProject.Code != http.StatusCreated {
+		t.Fatalf("create project: status=%d body=%s", createProject.Code, createProject.Body.String())
+	}
+	var project api.ProjectResponse
+	if err := json.Unmarshal(createProject.Body.Bytes(), &project); err != nil {
+		t.Fatalf("decode project: %v", err)
+	}
+	if project.WorkspaceID != workspace.ID || project.ID == "" {
+		t.Fatalf("unexpected project identity: %+v", project)
+	}
+	createSession := doReq(t, mux, http.MethodPost, "/api/v1/workspaces/"+workspace.ID+"/projects/demo/sessions", nil)
+	if createSession.Code != http.StatusCreated {
+		t.Fatalf("create session: status=%d body=%s", createSession.Code, createSession.Body.String())
+	}
+	session := decodeSession(t, createSession)
+	legacyRead := doReq(t, mux, http.MethodGet, "/api/v1/sessions/"+session.ID, nil)
+	if legacyRead.Code != http.StatusNotFound {
+		t.Fatalf("legacy client crossed workspace boundary: status=%d", legacyRead.Code)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/"+session.ID, nil)
+	request.Header.Set("X-AgentFlow-Workspace", workspace.ID)
+	scopedRead := httptest.NewRecorder()
+	mux.ServeHTTP(scopedRead, request)
+	if scopedRead.Code != http.StatusOK {
+		t.Fatalf("scoped session read: status=%d body=%s", scopedRead.Code, scopedRead.Body.String())
+	}
+	defaultProjects := doReq(t, mux, http.MethodGet, "/api/v1/workspaces/default/projects", nil)
+	if strings.Contains(defaultProjects.Body.String(), project.ID) {
+		t.Fatalf("project leaked into default workspace: %s", defaultProjects.Body.String())
 	}
 }
 

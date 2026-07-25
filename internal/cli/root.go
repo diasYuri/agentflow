@@ -14,6 +14,7 @@ type options struct {
 	vars             []string
 	maxConcurrency   int
 	workingDir       string
+	workspace        string
 	project          string
 	codexPath        string
 	claudePath       string

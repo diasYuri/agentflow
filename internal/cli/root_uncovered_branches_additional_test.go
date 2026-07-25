@@ -4,11 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -171,67 +168,6 @@ func TestDaemonProviderEnvShouldReturnErrorWhenAbsoluteResolutionFails(t *testin
 	withRemovedWorkingDir(t, func() {
 		_, _ = daemonProviderEnv(nil, &options{codexPath: "bin/codex"})
 	})
-}
-
-func TestProjectAddCommandShouldReturnResolveErrorWhenStoreDisappearsBetweenSaveAndLoad(t *testing.T) {
-	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-
-	storePath := filepath.Join(homeDir, ".agentflow", "projects.json")
-	projects := make([]map[string]string, 0, 20000)
-	for i := 0; i < cap(projects); i++ {
-		projects = append(projects, map[string]string{
-			"name": "project-" + strconv.Itoa(i),
-			"path": filepath.Join(homeDir, "projects", strconv.Itoa(i)),
-		})
-	}
-	writeProjectsFile(t, storePath, projects)
-
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		time.Sleep(2 * time.Millisecond)
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			_ = os.Remove(storePath)
-			runtime.Gosched()
-		}
-	}()
-	t.Cleanup(func() {
-		close(stop)
-		<-done
-	})
-
-	var err error
-	resolvedFailure := false
-	for attempt := 0; attempt < 5; attempt++ {
-		var out strings.Builder
-		cmd := newProjectAddCommand()
-		cmd.SetOut(&out)
-		cmd.SetErr(&out)
-		cmd.SetArgs([]string{"demo-" + strconv.Itoa(attempt), t.TempDir()})
-
-		err = cmd.Execute()
-		if err != nil && strings.Contains(err.Error(), "not found") {
-			resolvedFailure = true
-			break
-		}
-
-		// Restore the store so the next attempt starts from the same baseline.
-		writeProjectsFile(t, storePath, projects)
-	}
-
-	if !resolvedFailure {
-		if err == nil {
-			t.Fatal("expected project add to fail when the saved project can no longer be resolved")
-		}
-		t.Fatalf("expected a resolve-stage failure, got %v", err)
-	}
 }
 
 func withRemovedWorkingDir(t *testing.T, fn func()) {

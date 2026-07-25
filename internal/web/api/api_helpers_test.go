@@ -16,6 +16,7 @@ import (
 	"github.com/diasYuri/agentflow/internal/agentchannel/events"
 	"github.com/diasYuri/agentflow/internal/agentchannel/persistence"
 	"github.com/diasYuri/agentflow/internal/app"
+	"github.com/diasYuri/agentflow/internal/bootstrap"
 	"github.com/diasYuri/agentflow/internal/web/api"
 )
 
@@ -67,13 +68,18 @@ func newTestServiceWithAgent(t *testing.T, agent agentchannel.ChatAgent) (*api.S
 	}
 	t.Cleanup(func() { db.Close() })
 	projects := newStubProjects(app.Project{Name: "demo", Path: "/p"})
+	workspaces, err := bootstrap.NewWorkspaceService(dir)
+	if err != nil {
+		t.Fatalf("new workspace service: %v", err)
+	}
 	broker := events.NewBroker(8)
 	svc, err := api.NewService(api.Options{
-		DB:        db,
-		Projects:  projects,
-		Broker:    broker,
-		ChatAgent: agent,
-		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		DB:         db,
+		Projects:   projects,
+		Workspaces: workspaces,
+		Broker:     broker,
+		ChatAgent:  agent,
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
 		t.Fatalf("new service: %v", err)

@@ -79,7 +79,7 @@ func newWorkflowListCommand(opts *options) *cobra.Command {
 			if outputFormat != string(workflowOutputText) && outputFormat != string(workflowOutputJSON) {
 				return fmt.Errorf("unsupported output format %q", outputFormat)
 			}
-			definitions, err := listWorkflowDefinitions(cmd.Context(), local.project)
+			definitions, err := listWorkflowDefinitions(cmd.Context(), local.workspace, local.project)
 			if err != nil {
 				return err
 			}
@@ -92,11 +92,15 @@ func newWorkflowListCommand(opts *options) *cobra.Command {
 	return cmd
 }
 
-func listWorkflowDefinitions(ctx context.Context, projectName string) ([]definitions.Summary, error) {
+func listWorkflowDefinitions(ctx context.Context, workspaceName, projectName string) ([]definitions.Summary, error) {
 	projectName = strings.TrimSpace(projectName)
 	var projectPath, cwd, home string
 	if projectName != "" {
-		project, err := newCLIProjectRegistry().Resolve(projectName)
+		registry, err := newCLIProjectRegistry(workspaceName)
+		if err != nil {
+			return nil, err
+		}
+		project, err := registry.Resolve(projectName)
 		if err != nil {
 			return nil, err
 		}
@@ -116,7 +120,7 @@ func loadWorkflowDefinitionDetail(ctx context.Context, ref string, opts *options
 	if err != nil {
 		return workflowDefinitionDetail{}, err
 	}
-	resolvedRef, err := resolveWorkflowDefinitionRef(ctx, ref, opts.project)
+	resolvedRef, err := resolveWorkflowDefinitionRef(ctx, ref, opts.workspace, opts.project)
 	if err != nil {
 		return workflowDefinitionDetail{}, err
 	}
@@ -152,8 +156,12 @@ func loadWorkflowDefinitionDetail(ctx context.Context, ref string, opts *options
 	}, nil
 }
 
-func resolveWorkflowDefinitionRef(ctx context.Context, ref string, projectName string) (string, error) {
-	resolvedRef, err := refs.NewResolver(newCLIProjectRegistry()).Resolve(ref, projectName)
+func resolveWorkflowDefinitionRef(ctx context.Context, ref, workspaceName, projectName string) (string, error) {
+	registry, registryErr := newCLIProjectRegistry(workspaceName)
+	if registryErr != nil {
+		return "", registryErr
+	}
+	resolvedRef, err := refs.NewResolver(registry).Resolve(ref, projectName)
 	if err == nil && paths.IsWorkflowPath(resolvedRef) {
 		return resolvedRef, nil
 	}
@@ -167,7 +175,7 @@ func resolveWorkflowDefinitionRef(ctx context.Context, ref string, projectName s
 			return sourcePath, nil
 		}
 	}
-	definitions, listErr := listWorkflowDefinitions(ctx, projectName)
+	definitions, listErr := listWorkflowDefinitions(ctx, workspaceName, projectName)
 	if listErr != nil {
 		if err != nil {
 			return "", err
