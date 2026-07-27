@@ -11,10 +11,10 @@
 - `internal/daemon/` persists runs (SQLite at `~/.agentflow/agentflowd.sqlite`) and exposes the Unix socket RPC.
 - `internal/tui/`, `internal/web/`, `internal/slack/`, `internal/agentchannel/`, `internal/workflowctl/`, `internal/runtime/` (schedule dispatch), and `internal/version/` are leaf surfaces.
 - `samples/workflows/` + `samples/inputs/` are the canonical fixtures for samples and tests. `samples/goals/` contains sample goal inputs for `agentflow goal`.
-- `test/e2e/` is the E2E suite; the harness builds both binaries once per package and uses `/tmp` for `HOME` on macOS (see Gotchas).
+- `tests/e2e/` is the E2E suite and `tests/fixtures/` owns its static inputs. Package-internal Go tests intentionally remain beside production packages; see `docs/testing-architecture.md`.
 - `web/` is a Vite + React frontend (bun-managed, biome for lint/format).
 - `Formula/agentflow.rb` is the Homebrew tap entry.
-- Local-only paths (not committed content, but generated during use): `.agentflow/runs/`, `.agentflow/runs/dynamic/` (goal runs), `.agentflow/{plans,specs,workflows}/`, `.pi-lens/`, `.playwright-mcp/`, `.tmp/`.
+- Local-only paths (not committed content, but generated during use): `.agentflow/runs/`, `.agentflow/runs/dynamic/` (goal runs), `.agentflow/{plans,specs}/`, `.pi-lens/`, `.playwright-mcp/`, `.tmp/`. `.agentflow/workflows/` is repository-owned when used for project workflow definitions.
 
 ## Build, Test, Lint
 
@@ -22,14 +22,14 @@
 - `go vet ./internal/... ./cmd/agentflow/... ./cmd/agentflowd/...` is required.
 - `go build ./cmd/agentflow` and `go build ./cmd/agentflowd` build both binaries.
 - `go mod tidy && git diff --exit-code go.mod go.sum` is enforced in CI — keep the module file clean.
-- E2E: `go test -tags=e2e -v -count=1 -timeout=10m ./test/e2e/...` (fast subset: CLI + graph + dry-run + harness + runtime). Add `integration` for the slower daemon cases: `go test -tags="e2e integration" ...`.
-- E2E tests call `h.Build()` on the `test/e2e.Harness` before any `Run`/`RunDaemon`. They build into a shared package-level temp dir, so don't expect per-test binaries.
+- E2E: `go test -tags=e2e -v -count=1 -timeout=10m ./tests/e2e/...` (fast subset: CLI + graph + dry-run + harness + runtime). Add `integration` for the slower daemon cases: `go test -tags="e2e integration" ...`.
+- E2E tests call `h.Build()` on the `tests/e2e.Harness` before any `Run`/`RunDaemon`. They build into a shared package-level temp dir, so don't expect per-test binaries.
 - Make target: `make test` is a thin wrapper around `go test ./...`.
 
 ## Gotchas
 
 - `github.com/diasYuri/go-codex-sdk` is required but not replaced in `go.mod`. CI checks it out as a sibling repo and runs `go mod edit -replace github.com/diasYuri/go-codex-sdk=${{ github.workspace }}/../go-codex-sdk` before any Go step. Release pins the SDK to a specific commit. Local builds usually need the same replace directive if you touch provider code.
-- `test/e2e/harness.go` overrides `HOME` and `AGENTFLOW_HOME` for every test. On macOS, the harness uses `/tmp` because Darwin's `t.TempDir()` path exceeds the 104-byte Unix-socket limit. Don't refactor that branch without testing on Linux too.
+- `tests/e2e/harness.go` overrides `HOME` and `AGENTFLOW_HOME` for every test. On macOS, the harness uses `/tmp` because Darwin's `t.TempDir()` path exceeds the 104-byte Unix-socket limit. Don't refactor that branch without testing on Linux too.
 - `codex`, `claude`, or `pi` must be on `PATH` to run `kind: agent` workflows. `kind: extension` needs `bun` and `agentflow-extension-rpc` (`npm install -g @agentflow/extensions`).
 - Runtime state lives at `~/.agentflow/`: `agentflowd.sock`, `agentflowd.pid`, `agentflowd.log`, `agentflowd.sqlite`, `runs/`, `projects.json`, `schedules.json`. In-repo runs default to `.agentflow/runs/`.
 - `agentflow doctor` validates the local environment (provider binaries, bun, paths).

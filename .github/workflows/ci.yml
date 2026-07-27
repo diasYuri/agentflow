@@ -37,6 +37,9 @@ jobs:
       - name: Run tests
         run: go test -race -shuffle=on ./internal/... ./cmd/agentflow/... ./cmd/agentflowd/...
 
+      - name: Run integration tests
+        run: go test ./tests/integration/...
+
       - name: Build binaries
         run: |
           go build ./cmd/agentflow
@@ -67,7 +70,7 @@ jobs:
           cache: true
 
       - name: Run fast E2E tests
-        run: go test -tags=e2e -v -count=1 -timeout=10m ./test/e2e/...
+        run: go test -tags=e2e -v -count=1 -timeout=10m ./tests/e2e/...
 
   e2e-slow:
     runs-on: ubuntu-latest
@@ -91,4 +94,4 @@ jobs:
           cache: true
 
       - name: Run slow E2E tests
-        run: go test -tags="e2e integration" -v -count=1 -timeout=10m ./test/e2e/...
+        run: go test -tags="e2e integration" -v -count=1 -timeout=10m ./tests/e2e/...

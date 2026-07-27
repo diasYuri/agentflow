@@ -1,4 +1,4 @@
-.PHONY: test
+.PHONY: test test-unit test-integration test-e2e test-e2e-integration
 .PHONY: profile profile-heap profile-allocs profile-goroutine profile-vars profile-cpu
 
 SOCKET ?= $(HOME)/.agentflow/agentflowd.sock
@@ -8,6 +8,18 @@ CURL   := curl --silent --show-error --max-time 60 --unix-socket $(SOCKET) $(HOS
 
 test:
 	go test ./...
+
+test-unit:
+	go test ./internal/... ./cmd/...
+
+test-integration:
+	go test ./tests/integration/...
+
+test-e2e:
+	go test -tags=e2e -v -count=1 -timeout=10m ./tests/e2e/...
+
+test-e2e-integration:
+	go test -tags="e2e integration" -v -count=1 -timeout=10m ./tests/e2e/...
 
 # Profile dump targets. The daemon must be started with
 # AGENTFLOWD_DEBUG=1 for the /debug/pprof routes to be mounted.

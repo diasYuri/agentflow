@@ -1,5 +1,6 @@
 .agentflow/plans/
 .agentflow/specs/
+**/.agentflow/runs/
 .pi-lens
 .pi
 .claude
@@ -9,6 +10,7 @@
 node_modules
 frontend/desktop/node_modules
 /agentflow-desktop
+/agentflow
 /agentflowd
 node_modules/
 */dist/

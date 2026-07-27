@@ -13,8 +13,7 @@ func TestRuntime_InteractiveRun(t *testing.T) {
 	h := New(t)
 	h.Build()
 
-	root := repoRoot(t)
-	h.StageFile(t, filepath.Join(root, "test", "e2e", "testdata", "simple-run.yaml"), "simple.yaml")
+	h.StageFile(t, testFixture(t, "simple-run.yaml"), "simple.yaml")
 
 	res := h.Run("run", "-it", "simple.yaml")
 	res.AssertSuccess(t)
@@ -68,8 +67,7 @@ func TestRuntime_SecretMasking(t *testing.T) {
 	secret := "e2e-super-secret-token-12345"
 	h.Setenv("AGENTFLOW_E2E_SECRET", secret)
 
-	root := repoRoot(t)
-	h.StageFile(t, filepath.Join(root, "test", "e2e", "testdata", "secret-test.yaml"), "secret.yaml")
+	h.StageFile(t, testFixture(t, "secret-test.yaml"), "secret.yaml")
 
 	res := h.Run("run", "-it", "secret.yaml")
 	res.AssertSuccess(t)

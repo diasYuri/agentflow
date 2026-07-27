@@ -61,10 +61,9 @@ func TestDaemon_WorkflowSubmitAndQuery(t *testing.T) {
 		h.Run("daemon", "stop")
 	})
 
-	root := repoRoot(t)
-	h.StageFile(t, filepath.Join(root, "test", "e2e", "testdata", "hello.yaml"), "hello.yaml")
-	h.StageFile(t, filepath.Join(root, "test", "e2e", "testdata", "inputs.json"), "inputs.json")
-	h.StageFile(t, filepath.Join(root, "test", "e2e", "testdata", "fake-responses.json"), "fake.json")
+	h.StageFile(t, testFixture(t, "hello.yaml"), "hello.yaml")
+	h.StageFile(t, testFixture(t, "inputs.json"), "inputs.json")
+	h.StageFile(t, testFixture(t, "fake-responses.json"), "fake.json")
 
 	// Submit workflow
 	res := h.Run("run", "hello.yaml",
@@ -117,8 +116,7 @@ func TestDaemon_RelativeDaemonPathsUseCallerCwd(t *testing.T) {
 		h.Run("daemon", "stop")
 	})
 
-	root := repoRoot(t)
-	workflowPath := h.StageFile(t, filepath.Join(root, "test", "e2e", "testdata", "hello.yaml"), "hello.yaml")
+	workflowPath := h.StageFile(t, testFixture(t, "hello.yaml"), "hello.yaml")
 
 	cwd := t.TempDir()
 	fakePath := filepath.Join(cwd, "fake.json")
@@ -161,8 +159,7 @@ func TestDaemon_CancelWorkflow(t *testing.T) {
 		h.Run("daemon", "stop")
 	})
 
-	root := repoRoot(t)
-	h.StageFile(t, filepath.Join(root, "test", "e2e", "testdata", "slow.yaml"), "slow.yaml")
+	h.StageFile(t, testFixture(t, "slow.yaml"), "slow.yaml")
 
 	// Submit slow workflow
 	res := h.Run("run", "slow.yaml")

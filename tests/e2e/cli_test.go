@@ -80,8 +80,7 @@ func TestCLI_RunDryRunDoesNotPersistDaemonState(t *testing.T) {
 		h.Run("daemon", "stop")
 	})
 
-	root := repoRoot(t)
-	wf := h.StageFile(t, filepath.Join(root, "test", "e2e", "testdata", "simple-run.yaml"), "simple-run.yaml")
+	wf := h.StageFile(t, testFixture(t, "simple-run.yaml"), "simple-run.yaml")
 
 	res := h.Run("run", wf, "--dry-run")
 	res.AssertSuccess(t)

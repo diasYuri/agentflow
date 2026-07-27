@@ -54,10 +54,9 @@ func TestHarness_FakeProviderRun(t *testing.T) {
 	h := New(t)
 	h.Build()
 
-	root := repoRoot(t)
-	workflowSrc := filepath.Join(root, "test", "e2e", "testdata", "hello.yaml")
-	inputsSrc := filepath.Join(root, "test", "e2e", "testdata", "inputs.json")
-	fakeSrc := filepath.Join(root, "test", "e2e", "testdata", "fake-responses.json")
+	workflowSrc := testFixture(t, "hello.yaml")
+	inputsSrc := testFixture(t, "inputs.json")
+	fakeSrc := testFixture(t, "fake-responses.json")
 
 	h.StageFile(t, workflowSrc, "hello.yaml")
 	h.StageFile(t, inputsSrc, "inputs.json")

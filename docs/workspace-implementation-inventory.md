@@ -58,7 +58,7 @@
 - `internal/workflowctl/schedules/spec.go`: preserves workspace flags when dispatching.
 - `internal/workflowctl/refs/resolver.go`, `resolver_test.go`: removes the application-registry dependency and uses canonical project values.
 - `internal/cli/root_uncovered_branches_additional_test.go`: removes a nondeterministic external-delete race test.
-- `test/e2e/daemon_test.go`: updates the run-list assertion to the canonical `workflow runs` command.
+- `tests/e2e/daemon_test.go`: updates the run-list assertion to the canonical `workflow runs` command.
 
 ## Web sessions and API
 

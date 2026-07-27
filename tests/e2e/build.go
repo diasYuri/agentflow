@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	testhelpers "github.com/diasYuri/agentflow/tests/helpers"
 )
 
 var (
@@ -62,6 +64,5 @@ func moduleRoot() (string, error) {
 	if !ok {
 		return "", fmt.Errorf("failed to get caller")
 	}
-	// file is .../test/e2e/build.go
-	return filepath.Join(filepath.Dir(file), "..", ".."), nil
+	return testhelpers.FindRepoRoot(filepath.Dir(file))
 }

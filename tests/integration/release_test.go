@@ -1,4 +1,4 @@
-package main
+package integration
 
 import (
 	"crypto/sha256"
@@ -9,24 +9,21 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	testhelpers "github.com/diasYuri/agentflow/tests/helpers"
 )
 
-func findRepoRoot(t *testing.T) string {
+func repoRoot(t *testing.T) string {
 	t.Helper()
-	dir, err := os.Getwd()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("failed to get caller")
+	}
+	root, err := testhelpers.FindRepoRoot(filepath.Dir(file))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("could not find repo root (no go.mod)")
-		}
-		dir = parent
-	}
+	return root
 }
 
 // TestReleaseScriptProducesArchive runs the release helper script for the
@@ -37,12 +34,12 @@ func TestReleaseScriptProducesArchive(t *testing.T) {
 		t.Skip("skipping release script integration test in short mode")
 	}
 
-	repoRoot := findRepoRoot(t)
+	root := repoRoot(t)
 	tmpDir := t.TempDir()
 
-	script := filepath.Join(repoRoot, "scripts", "release.sh")
+	script := filepath.Join(root, "scripts", "release.sh")
 	cmd := exec.Command("bash", script, "0.0.0-test", runtime.GOOS, runtime.GOARCH, tmpDir)
-	cmd.Dir = repoRoot
+	cmd.Dir = root
 	stdout, err := cmd.Output()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -76,14 +73,14 @@ func TestReleaseScriptIsReproducibleWithFixedSourceDateEpoch(t *testing.T) {
 		t.Skip("skipping release script reproducibility test in short mode")
 	}
 
-	repoRoot := findRepoRoot(t)
-	script := filepath.Join(repoRoot, "scripts", "release.sh")
+	root := repoRoot(t)
+	script := filepath.Join(root, "scripts", "release.sh")
 	epoch := "1715960004"
 
 	buildArchive := func(outDir string) string {
 		t.Helper()
 		cmd := exec.Command("bash", script, "0.0.0-test", runtime.GOOS, runtime.GOARCH, outDir)
-		cmd.Dir = repoRoot
+		cmd.Dir = root
 		cmd.Env = append(os.Environ(), fmt.Sprintf("SOURCE_DATE_EPOCH=%s", epoch))
 		stdout, err := cmd.Output()
 		if err != nil {

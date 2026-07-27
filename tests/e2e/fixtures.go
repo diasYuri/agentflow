@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	testhelpers "github.com/diasYuri/agentflow/tests/helpers"
 )
 
 // StageFile copies src into the harness workspace as dstName and returns
@@ -49,8 +51,16 @@ func repoRoot(t *testing.T) string {
 	if !ok {
 		t.Fatal("failed to get caller")
 	}
-	// file is .../test/e2e/fixtures.go
-	return filepath.Join(filepath.Dir(file), "..", "..")
+	root, err := testhelpers.FindRepoRoot(filepath.Dir(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func testFixture(t *testing.T, name string) string {
+	t.Helper()
+	return filepath.Join(repoRoot(t), "tests", "fixtures", "e2e", name)
 }
 
 func extractRunID(t *testing.T, output string) string {

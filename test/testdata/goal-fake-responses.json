@@ -1,8 +1,0 @@
-{
-  "goal-resolver": {
-    "text": "Got it. Here is the refined goal.\n\n<refined>\n{\"title\":\"echo-hello\",\"slug\":\"echo-hello\",\"scope\":\"print hello world\",\"assumptions\":[\"bash is available\"],\"acceptance_criteria\":[\"stdout contains 'hello world'\"]}\n</refined>\n\nReady to generate."
-  },
-  "goal-generator": {
-    "text": "{\"name\":\"echo-hello\",\"description\":\"print hello world\",\"version\":\"1\",\"nodes\":[{\"id\":\"say_hello\",\"kind\":\"bash\",\"command\":\"echo hello world\"}]}"
-  }
-}
