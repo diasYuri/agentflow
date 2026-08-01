@@ -40,14 +40,15 @@ const (
 )
 
 type ContextItem struct {
-	Reference string                `json:"reference"`
-	Scope     coreworkspace.Context `json:"scope"`
-	Origin    ContextOrigin         `json:"origin"`
-	Trust     ContextTrust          `json:"trust"`
-	Inclusion ContextInclusion      `json:"inclusion"`
-	Priority  int                   `json:"priority"`
-	Tokens    int                   `json:"tokens"`
-	Content   string                `json:"-"`
+	Reference  string                `json:"reference"`
+	Scope      coreworkspace.Context `json:"scope"`
+	Origin     ContextOrigin         `json:"origin"`
+	Trust      ContextTrust          `json:"trust"`
+	Inclusion  ContextInclusion      `json:"inclusion"`
+	Priority   int                   `json:"priority"`
+	Tokens     int                   `json:"tokens"`
+	Provenance string                `json:"provenance,omitempty"`
+	Content    string                `json:"-"`
 }
 
 func (c ContextItem) Validate() error {
@@ -73,9 +74,10 @@ func (c ContextItem) Validate() error {
 }
 
 type ContextReference struct {
-	Reference string        `json:"reference"`
-	Origin    ContextOrigin `json:"origin"`
-	Trust     ContextTrust  `json:"trust"`
+	Reference  string        `json:"reference"`
+	Origin     ContextOrigin `json:"origin"`
+	Trust      ContextTrust  `json:"trust"`
+	Provenance string        `json:"provenance,omitempty"`
 }
 
 type ContextBundle struct {
@@ -119,7 +121,7 @@ func BuildContextBundle(scope coreworkspace.Context, budget int, items []Context
 			continue
 		}
 		bundle.Items = append(bundle.Items, item)
-		bundle.References = append(bundle.References, ContextReference{Reference: item.Reference, Origin: item.Origin, Trust: item.Trust})
+		bundle.References = append(bundle.References, ContextReference{Reference: item.Reference, Origin: item.Origin, Trust: item.Trust, Provenance: item.Provenance})
 		bundle.UsedTokens += item.Tokens
 	}
 	return bundle, nil
