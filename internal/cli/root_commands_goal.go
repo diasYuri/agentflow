@@ -11,12 +11,17 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	maestrogoal "github.com/diasYuri/agentflow/internal/adapters/maestro/goal"
+	maestrosqlite "github.com/diasYuri/agentflow/internal/adapters/maestro/sqlite"
 	"github.com/diasYuri/agentflow/internal/agentv2"
 	"github.com/diasYuri/agentflow/internal/app/goal"
 	"github.com/diasYuri/agentflow/internal/app/goal/observer"
+	appmaestro "github.com/diasYuri/agentflow/internal/app/maestro"
 	"github.com/diasYuri/agentflow/internal/bootstrap"
+	coremaestro "github.com/diasYuri/agentflow/internal/core/maestro"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
 	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
@@ -185,16 +190,32 @@ func runGoal(cmd *cobra.Command, args []string, opts *options) error {
 		DryRun:             opts.dryRun,
 		SavePath:           opts.goalSavePath,
 	}
+	maestroStore, err := maestrosqlite.Open(ctx, filepath.Join(filepath.Dir(runRoot), "maestro.sqlite"))
+	if err != nil {
+		return fmt.Errorf("open maestro store: %w", err)
+	}
+	defer maestroStore.Close()
+	harness, err := appmaestro.NewService(maestroStore, maestrogoal.LegacyPlanner{}, nil, nil, uuid.NewString, time.Now)
+	if err != nil {
+		return fmt.Errorf("configure maestro harness: %w", err)
+	}
+	facade := maestrogoal.Facade{
+		Harness:  harness,
+		Goal:     orch,
+		Scope:    scope,
+		Actor:    coremaestro.Actor{ID: "agentflow-goal", Kind: coremaestro.ActorService},
+		Provider: opts.goalOrchestrator,
+	}
 
 	// Decide between the bubbletea TUI and the plain REPL. The
 	// TUI auto-launches when both stdin and stdout are TTYs and
 	// neither --yes nor --non-interactive is set; everything
 	// else uses the plain REPL or skips REPL entirely.
 	if useTUI(cmd, opts) {
-		return runGoalTUI(ctx, cmd, opts, orch, req)
+		return runGoalTUI(ctx, cmd, opts, orch, facade, req)
 	}
 	turn := buildReplTurn(cmd, opts)
-	res, err := orch.Orchestrate(ctx, req, turn)
+	res, err := facade.Orchestrate(ctx, req, turn)
 	if err != nil {
 		// On failure, still print whatever we have so the user
 		// can inspect the partial spec.
@@ -365,7 +386,7 @@ func useTUI(cmd *cobra.Command, opts *options) bool {
 // bubbletea program, wires the orchestrator's Observer through
 // a channel into the program, and bridges Model.Done() to the
 // orchestrator's ResolverTurn callback.
-func runGoalTUI(ctx context.Context, cmd *cobra.Command, opts *options, orch *goal.Orchestrator, req goal.Request) error {
+func runGoalTUI(ctx context.Context, cmd *cobra.Command, opts *options, orch *goal.Orchestrator, runner maestrogoal.Runner, req goal.Request) error {
 	program, model, send := tuigoal.NewProgramWithSend(tuigoal.Config{})
 
 	// Wrap the orchestrator's observer so events from a
@@ -390,7 +411,7 @@ func runGoalTUI(ctx context.Context, cmd *cobra.Command, opts *options, orch *go
 	}
 	resultCh := make(chan orchestrateResult, 1)
 	go func() {
-		res, err := orch.Orchestrate(ctx, req, turn)
+		res, err := runner.Orchestrate(ctx, req, turn)
 		resultCh <- orchestrateResult{res: res, err: err}
 	}()
 

@@ -15,7 +15,9 @@ import (
 	"github.com/thejerf/suture/v4"
 
 	yamlrepo "github.com/diasYuri/agentflow/internal/adapters/yaml"
+	executionapp "github.com/diasYuri/agentflow/internal/app/execution"
 	"github.com/diasYuri/agentflow/internal/bootstrap"
+	coreexecution "github.com/diasYuri/agentflow/internal/core/execution"
 	"github.com/diasYuri/agentflow/internal/core/ports"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
@@ -34,6 +36,7 @@ type Manager struct {
 	workflowRepo  ports.WorkflowRepository
 	workflowDefs  *WorkflowDefinitionService
 	breaker       *CircuitBreaker
+	executions    *executionapp.Service
 
 	mu           sync.Mutex
 	records      map[string]*runRecord
@@ -56,6 +59,14 @@ func NewManager(cfg Config, runSupervisor serviceAdder, logger *slog.Logger) *Ma
 }
 
 func NewManagerWithStore(cfg Config, runSupervisor serviceAdder, logger *slog.Logger, store RunStore) *Manager {
+	return newManagerWithStore(cfg, runSupervisor, logger, store, nil)
+}
+
+func NewManagerWithStoreAndExecutionService(cfg Config, runSupervisor serviceAdder, logger *slog.Logger, store RunStore, executions *executionapp.Service) *Manager {
+	return newManagerWithStore(cfg, runSupervisor, logger, store, executions)
+}
+
+func newManagerWithStore(cfg Config, runSupervisor serviceAdder, logger *slog.Logger, store RunStore, executions *executionapp.Service) *Manager {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -75,6 +86,7 @@ func NewManagerWithStore(cfg Config, runSupervisor serviceAdder, logger *slog.Lo
 		store:         store,
 		workflowRepo:  workflowRepo,
 		workflowDefs:  workflowDefs,
+		executions:    executions,
 		records:       map[string]*runRecord{},
 		queue:         []string{},
 	}
@@ -91,6 +103,10 @@ func (m *Manager) Serve(ctx context.Context) error {
 
 func (m *Manager) SetCircuitBreaker(b *CircuitBreaker) {
 	m.breaker = b
+}
+
+func (m *Manager) SetExecutionService(service *executionapp.Service) {
+	m.executions = service
 }
 
 func (m *Manager) CircuitBreaker() *CircuitBreaker {
@@ -204,6 +220,7 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 		effectiveReq.RunRoot = runRoot
 	}
 	source := req.Source.Normalize()
+	effectiveReq.ExecutionID = ""
 	storedReq := effectiveReq
 	m.mu.Lock()
 	runID := m.newRunIDLocked(req.WorkflowRef, now)
@@ -229,6 +246,10 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 		Source:      source,
 		Request:     &storedReq,
 	}
+	if err := m.createWorkflowExecution(&run); err != nil {
+		m.mu.Unlock()
+		return WorkflowRun{}, err
+	}
 	providers := m.providersUsedByWorkflow(context.Background(), effectiveReq.WorkflowRef)
 	unhealthy := m.unhealthyProviders(providers)
 	if !req.AllowUnhealthyProvider && len(unhealthy) > 0 {
@@ -241,6 +262,12 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 		run.QueuedAt = time.Time{}
 		run.ResumeQueued = false
 		m.records[runID] = &runRecord{run: run}
+		if m.executions != nil {
+			if err := m.executions.Pause(context.Background(), coreworkspaceContext(run), workflowExecutionID(run)); err != nil {
+				m.mu.Unlock()
+				return WorkflowRun{}, err
+			}
+		}
 		m.persistLocked(run)
 		m.mu.Unlock()
 		return run, nil
@@ -319,7 +346,7 @@ func (m *Manager) promoteQueue() {
 	if maxConcurrency < 0 {
 		maxConcurrency = 1
 	}
-	for len(m.queue) > 0 && m.runningCount < maxConcurrency {
+	for attempts := len(m.queue); attempts > 0 && len(m.queue) > 0 && m.runningCount < maxConcurrency; attempts-- {
 		runID := m.queue[0]
 		m.queue = m.queue[1:]
 		record, ok := m.records[runID]
@@ -369,6 +396,25 @@ func (m *Manager) startRunLocked(runID string) {
 	}
 	resume := record.run.ResumeQueued
 	service := NewWorkflowRunService(m, uc, req, runID, resume)
+	if binding, err := m.startWorkflowExecutionAttempt(&record.run); err != nil {
+		if errors.Is(err, coreexecution.ErrCapacityExhausted) {
+			m.enqueueLocked(runID)
+			m.persistLocked(record.run)
+			return
+		}
+		m.logger.Error("failed to start execution attempt", "run_id", runID, "error", err)
+		record.run.Status = corerun.RunFailed
+		record.run.FinishedAt = time.Now()
+		record.run.Error = err.Error()
+		record.run.TerminalError = err.Error()
+		record.run.FailureReason = err.Error()
+		record.run.QueuedAt = time.Time{}
+		record.run.ResumeQueued = false
+		m.persistLocked(record.run)
+		return
+	} else if binding != nil {
+		service.BindExecution(binding)
+	}
 	record.service = service
 	record.run.Status = corerun.RunRunning
 	record.run.QueuedAt = time.Time{}

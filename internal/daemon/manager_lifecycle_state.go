@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	coreexecution "github.com/diasYuri/agentflow/internal/core/execution"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
 )
@@ -219,6 +220,12 @@ func (m *Manager) loadPersistedRuns(ctx context.Context) {
 	for _, run := range runs {
 		switch run.Status {
 		case corerun.RunRunning:
+			if m.executions != nil {
+				err := m.executions.Fail(ctx, coreworkspaceContext(run), workflowExecutionID(run), "daemon restarted while workflow was running")
+				if err != nil && !errors.Is(err, coreexecution.ErrNotFound) && !errors.Is(err, coreexecution.ErrInvalidTransition) {
+					m.logger.Error("finalize recovered workflow execution", "run_id", run.ID, "error", err)
+				}
+			}
 			run.Status = corerun.RunFailed
 			run.FinishedAt = time.Now()
 			run.Error = "daemon restarted while workflow was running"

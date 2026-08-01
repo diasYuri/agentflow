@@ -16,17 +16,19 @@ const LogName = "agentflowd.log"
 const defaultMaxConcurrentRuns = 3
 
 type Config struct {
-	MaxConcurrentRuns int
-	SocketPath        string
-	PIDPath           string
-	LogPath           string
-	RunRoot           string
-	DBPath            string
-	CodexPath         string
-	ClaudePath        string
-	PiPath            string
-	OpencodePath      string
-	FakeProviderPath  string
+	MaxConcurrentRuns                   int
+	MaxConcurrentExecutionsPerWorkspace int
+	MaxConcurrentExecutionsPerProject   int
+	SocketPath                          string
+	PIDPath                             string
+	LogPath                             string
+	RunRoot                             string
+	DBPath                              string
+	CodexPath                           string
+	ClaudePath                          string
+	PiPath                              string
+	OpencodePath                        string
+	FakeProviderPath                    string
 }
 
 func DefaultConfig() Config {
@@ -72,6 +74,7 @@ type RunWorkflowRequest struct {
 	FakeProviderPath string         `json:"fake_provider_path,omitempty"`
 	LogFormat        string         `json:"log_format,omitempty"`
 	EventsJSONL      string         `json:"events_jsonl,omitempty"`
+	ExecutionID      string         `json:"execution_id,omitempty"`
 	RunRoot          string         `json:"run_root,omitempty"`
 	OutputDir        string         `json:"output_dir,omitempty"`
 	DryRun           bool           `json:"dry_run,omitempty"`

@@ -10,13 +10,8 @@ O produto não é um agente pessoal genérico. Seu ciclo de valor é engenharia:
 
 Esta é a única ordem canônica de entrega. “Plataforma” é o substrato de execução e dados; “Maestro Harness” é o control plane que o consome. Os READMEs dessas áreas são índices por responsabilidade, não roadmaps independentes.
 
-1. [Fundação, identidade e isolamento por Workspace](platform/01-fundacao-e-isolamento-workspace.md) — contexto, ator, autorização mínima e fronteiras arquiteturais.
-2. [Modelo de recursos e Projetos](platform/02-modelo-de-recursos-e-projetos.md) — ownership, conexões SCM/CI e referências a segredos.
-3. [Substrato de execução confiável](platform/03-substrato-de-execucao.md) — dispatcher, runner, attempts, leases, outbox, ambientes e artefatos.
-4. [Control plane e modelo de domínio](maestro-harness/01-control-plane-e-modelo-de-dominio.md) — objetivo, plano, tarefa, change, decisão e eventos versionados.
-5. [Sessões, contexto e ciclo de vida](maestro-harness/02-sessoes-contexto-e-ciclo-de-vida.md) — continuidade lógica de provider, orçamento e contexto autorizado.
-6. [Núcleo de políticas e Tool Fabric](maestro-harness/03-tool-fabric-unificado.md) — risco, aprovação, grants efêmeros, catálogo e invocations controladas.
-7. [Planejamento, delegação e entrega de engenharia](maestro-harness/04-planejamento-delegacao-e-multiagente.md) — grafo de trabalho, agentes, verificações, SCM/CI/PR e feedback.
+
+
 8. [Memória, conhecimento e skills confiáveis](platform/04-memoria-conhecimento-e-skills.md) — ingestão, retrieval, proveniência, confiança e promoção/revogação de skills.
 9. [Recuperação, incidentes e replanejamento guardado](maestro-harness/05-politicas-aprovacoes-e-recuperacao.md) — incidentes, fallback, rollback e replanejamento sob política.
 10. [Observabilidade, avaliação e roteamento](maestro-harness/06-observabilidade-avaliacao-e-roteamento.md) — corpus, replay, scorecards, shadow mode e automação limitada.

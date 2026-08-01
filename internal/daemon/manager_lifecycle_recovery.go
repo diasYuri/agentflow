@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/diasYuri/agentflow/internal/bootstrap"
+	coreexecution "github.com/diasYuri/agentflow/internal/core/execution"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 )
 
@@ -88,6 +90,11 @@ func (m *Manager) RejectWorkflow(runID, reason string) (WorkflowRun, error) {
 			reason = "approval rejected: " + current.ApprovalMessage
 		} else {
 			reason = "approval rejected"
+		}
+	}
+	if m.executions != nil {
+		if err := m.executions.Fail(context.Background(), coreworkspaceContext(current), workflowExecutionID(current), reason); err != nil && !errors.Is(err, coreexecution.ErrNotFound) {
+			return WorkflowRun{}, err
 		}
 	}
 	m.mark(runID, func(run *WorkflowRun) {
@@ -242,6 +249,21 @@ func (m *Manager) startResumedService(runID string, req *RunWorkflowRequest) (Wo
 	if !ok {
 		m.mu.Unlock()
 		return WorkflowRun{}, os.ErrNotExist
+	}
+	if binding, err := m.startWorkflowExecutionAttempt(&record.run); err != nil {
+		if errors.Is(err, coreexecution.ErrCapacityExhausted) {
+			queueRunForResume(&record.run)
+			updated := record.run
+			m.enqueueLocked(runID)
+			m.persistLocked(updated)
+			m.mu.Unlock()
+			m.promoteQueue()
+			return updated, nil
+		}
+		m.mu.Unlock()
+		return WorkflowRun{}, err
+	} else if binding != nil {
+		service.BindExecution(binding)
 	}
 	record.service = service
 	record.run.Status = corerun.RunRunning

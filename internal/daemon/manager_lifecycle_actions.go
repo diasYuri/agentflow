@@ -1,11 +1,14 @@
 package daemon
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
+	coreexecution "github.com/diasYuri/agentflow/internal/core/execution"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 )
 
@@ -13,6 +16,12 @@ func (m *Manager) CancelWorkflow(runID string) (WorkflowRun, error) {
 	m.mu.Lock()
 	record, ok := m.records[runID]
 	if ok && record.run.Status == corerun.RunQueued {
+		if m.executions != nil {
+			if err := m.executions.Cancel(context.Background(), coreworkspaceContext(record.run), workflowExecutionID(record.run)); err != nil && !errors.Is(err, coreexecution.ErrInvalidTransition) {
+				m.mu.Unlock()
+				return WorkflowRun{}, err
+			}
+		}
 		m.removeFromQueueLocked(runID)
 		record.run.Status = corerun.RunCancelled
 		record.run.FinishedAt = time.Now()
@@ -25,6 +34,11 @@ func (m *Manager) CancelWorkflow(runID string) (WorkflowRun, error) {
 	m.mu.Unlock()
 	if !ok {
 		return WorkflowRun{}, os.ErrNotExist
+	}
+	if m.executions != nil {
+		if err := m.executions.Cancel(context.Background(), coreworkspaceContext(record.run), workflowExecutionID(record.run)); err != nil && !errors.Is(err, coreexecution.ErrInvalidTransition) {
+			return WorkflowRun{}, err
+		}
 	}
 	if record.service != nil {
 		record.service.Cancel()
