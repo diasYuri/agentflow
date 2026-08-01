@@ -91,7 +91,7 @@ func TestIngestSearchDeduplicatesAndHonorsScopeTrustTTLAndAuthorization(t *testi
 	if err != nil || len(listed) != 2 {
 		t.Fatalf("listed items = %#v, err = %v", listed, err)
 	}
-	removed, err := service.Remove(ctx, scope, first.Item.ID)
+	removed, err := service.Remove(ctx, scope, first.Item.ID, testActor())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestSkillRequiresEvidenceAndApprovalBeforeApplicationThenRevocationRemovesI
 	if err != nil || len(selections) != 1 || selections[0].Skill == nil || selections[0].Skill.ID != skill.ID {
 		t.Fatalf("approved skill selection = %#v, err = %v", selections, err)
 	}
-	if _, err := service.RevokeSkill(ctx, appknowledge.RevokeSkillInput{Scope: testScope(), SkillID: skill.ID}); err != nil {
+	if _, err := service.RevokeSkill(ctx, appknowledge.RevokeSkillInput{Scope: testScope(), SkillID: skill.ID, Actor: maestro.Actor{ID: "reviewer", Kind: maestro.ActorUser}}); err != nil {
 		t.Fatal(err)
 	}
 	selections, err = service.Search(ctx, appknowledge.SearchInput{Scope: testScope(), Actor: testActor(), Query: "tests", IncludeSkills: true})

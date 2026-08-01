@@ -173,6 +173,81 @@ func (s *Store) UpdateSkill(ctx context.Context, skill coreknowledge.Skill, expe
 	return versionResult(result, err)
 }
 
+func (s *Store) GrantKnowledgeRole(ctx context.Context, membership coreknowledge.Membership) error {
+	if err := membership.Validate(); err != nil {
+		return err
+	}
+	scope := membership.Scope.Normalize()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO knowledge_memberships (workspace_id, project_id, principal, role) VALUES (?, ?, ?, ?) ON CONFLICT(workspace_id, project_id, principal) DO UPDATE SET role = excluded.role`, scope.WorkspaceID, scope.ProjectID, membership.Principal, membership.Role)
+	return err
+}
+
+func (s *Store) RevokeKnowledgeRole(ctx context.Context, scope coreworkspace.Context, principal string) error {
+	scope = scope.Normalize()
+	result, err := s.db.ExecContext(ctx, `DELETE FROM knowledge_memberships WHERE workspace_id = ? AND project_id = ? AND principal = ?`, scope.WorkspaceID, scope.ProjectID, strings.TrimSpace(principal))
+	return notFoundResult(result, err)
+}
+
+func (s *Store) ListKnowledgeRoles(ctx context.Context, scope coreworkspace.Context) ([]coreknowledge.Membership, error) {
+	scope = scope.Normalize()
+	rows, err := s.db.QueryContext(ctx, `SELECT principal, role FROM knowledge_memberships WHERE workspace_id = ? AND project_id = ? ORDER BY principal`, scope.WorkspaceID, scope.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := []coreknowledge.Membership{}
+	for rows.Next() {
+		var value coreknowledge.Membership
+		value.Scope = scope
+		if err := rows.Scan(&value.Principal, &value.Role); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
+}
+
+func (s *Store) SaveKnowledgeVector(ctx context.Context, vector ports.KnowledgeVector) error {
+	if strings.TrimSpace(vector.ID) == "" || len(vector.Values) == 0 || strings.TrimSpace(vector.ContentHash) == "" {
+		return fmt.Errorf("knowledge vector id, content hash, and values are required")
+	}
+	values, err := json.Marshal(vector.Values)
+	if err != nil {
+		return err
+	}
+	scope := vector.Scope.Normalize()
+	_, err = s.db.ExecContext(ctx, `INSERT INTO knowledge_vectors (id, is_skill, workspace_id, project_id, content_hash, model, values_json) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id, is_skill, workspace_id, project_id) DO UPDATE SET content_hash = excluded.content_hash, model = excluded.model, values_json = excluded.values_json`, vector.ID, boolValue(vector.IsSkill), scope.WorkspaceID, scope.ProjectID, vector.ContentHash, vector.Model, values)
+	return err
+}
+
+func (s *Store) RemoveKnowledgeVector(ctx context.Context, scope coreworkspace.Context, id string, isSkill bool) error {
+	scope = scope.Normalize()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM knowledge_vectors WHERE id = ? AND is_skill = ? AND workspace_id = ? AND project_id = ?`, id, boolValue(isSkill), scope.WorkspaceID, scope.ProjectID)
+	return err
+}
+
+func (s *Store) ListKnowledgeVectors(ctx context.Context, scope coreworkspace.Context, isSkill bool) ([]ports.KnowledgeVector, error) {
+	scope = scope.Normalize()
+	rows, err := s.db.QueryContext(ctx, `SELECT id, content_hash, model, values_json FROM knowledge_vectors WHERE workspace_id = ? AND project_id = ? AND is_skill = ?`, scope.WorkspaceID, scope.ProjectID, boolValue(isSkill))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := []ports.KnowledgeVector{}
+	for rows.Next() {
+		value := ports.KnowledgeVector{Scope: scope, IsSkill: isSkill}
+		var raw []byte
+		if err := rows.Scan(&value.ID, &value.ContentHash, &value.Model, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &value.Values); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
+}
+
 func findKnowledge(row *sql.Row) (coreknowledge.Item, error) {
 	var value []byte
 	if err := row.Scan(&value); errors.Is(err, sql.ErrNoRows) {
@@ -260,6 +335,15 @@ CREATE TABLE IF NOT EXISTS knowledge_skills (
  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', value_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_knowledge_skills_scope ON knowledge_skills(workspace_id, project_id, id);
+CREATE TABLE IF NOT EXISTS knowledge_memberships (
+ workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', principal TEXT NOT NULL, role TEXT NOT NULL,
+ PRIMARY KEY(workspace_id, project_id, principal)
+);
+CREATE TABLE IF NOT EXISTS knowledge_vectors (
+ id TEXT NOT NULL, is_skill TEXT NOT NULL, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', content_hash TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', values_json BLOB NOT NULL,
+ PRIMARY KEY(id, is_skill, workspace_id, project_id)
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_vectors_scope ON knowledge_vectors(workspace_id, project_id, is_skill);
 CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
  id UNINDEXED, is_skill UNINDEXED, workspace_id UNINDEXED, project_id UNINDEXED, session_id UNINDEXED, task_id UNINDEXED, trust UNINDEXED, kind UNINDEXED, body
 );`

@@ -30,6 +30,7 @@ func NewRootCommand() *cobra.Command {
 		newMigrateCommand(),
 		newWorkspaceCommand(),
 		newProjectCommand(opts),
+		newKnowledgeCommand(opts),
 		newDaemonCommand(opts),
 		newWorkflowCommand(opts),
 		newWebCommand(),

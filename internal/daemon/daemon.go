@@ -13,6 +13,7 @@ import (
 	"github.com/thejerf/suture/v4"
 
 	executionsqlite "github.com/diasYuri/agentflow/internal/adapters/execution/sqlite"
+	knowledgeruntime "github.com/diasYuri/agentflow/internal/adapters/knowledge/runtime"
 	executionapp "github.com/diasYuri/agentflow/internal/app/execution"
 	resourceapp "github.com/diasYuri/agentflow/internal/app/resource"
 	"github.com/diasYuri/agentflow/internal/bootstrap"
@@ -66,6 +67,11 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		return err
 	}
 	defer store.Close()
+	knowledgeStore, knowledgeService, knowledgeActor, err := openKnowledgeService(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer knowledgeStore.Close()
 	executionStore, err := executionsqlite.Open(ctx, cfg.DBPath)
 	if err != nil {
 		return fmt.Errorf("open execution store: %w", err)
@@ -90,6 +96,8 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	breaker.Start(ctx)
 	manager.SetCircuitBreaker(breaker)
 	server := NewServer(cfg, manager, startedAt, stop, logger, health)
+	server.SetKnowledgeService(knowledgeService, knowledgeActor)
+	manager.SetKnowledge(knowledgeruntime.Context{Service: knowledgeService}, knowledgeActor)
 	workspaces, err := bootstrap.NewWorkspaceService(filepath.Dir(cfg.DBPath))
 	if err != nil {
 		return fmt.Errorf("configure workspace resolver: %w", err)

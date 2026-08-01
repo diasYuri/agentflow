@@ -37,6 +37,32 @@ type mockExtensionRunner struct {
 	err    error
 }
 
+type memoryCapture struct{ stored int }
+
+func (m *memoryCapture) RetrieveAgentKnowledge(context.Context, coreports.AgentKnowledgeRequest) ([]coreports.AgentKnowledgeItem, bool, string, error) {
+	return nil, false, "", nil
+}
+
+func (m *memoryCapture) StoreAgentMemory(context.Context, coreports.AgentKnowledgeRequest, string) error {
+	m.stored++
+	return nil
+}
+
+func TestDispatchAgentNodeDoesNotStoreMemoryWithoutWritePermission(t *testing.T) {
+	write := false
+	memory := &memoryCapture{}
+	e := &Executor{svc: Services{Agents: coreports.NewStaticAgentProviderRegistry(map[string]coreports.AgentProvider{"codex": &mockAgentProvider{result: coreports.AgentResult{Text: "output"}}}), Knowledge: memory}}
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Version: "1", Name: "test"}}, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = t.TempDir()
+	node := coreworkflow.NodeSpec{ID: "n1", Kind: coreworkflow.NodeKindAgent, Prompt: "hello", Permission: &coreworkflow.PermissionSpec{Write: &write}}
+	if _, status, err := dispatchAgentNode(context.Background(), e, state, node, coreworkflow.EvalContext{}, "", nil, nil, nil, 1); err != nil || status != corerun.NodeSuccess {
+		t.Fatalf("dispatch = %s, %v", status, err)
+	}
+	if memory.stored != 0 {
+		t.Fatalf("stored memory = %d", memory.stored)
+	}
+}
+
 func (m *mockExtensionRunner) Run(_ context.Context, req coreports.ExtensionRequest) (coreports.ExtensionResult, error) {
 	m.req = req
 	return m.result, m.err

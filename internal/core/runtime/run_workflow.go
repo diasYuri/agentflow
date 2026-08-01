@@ -20,6 +20,7 @@ type RunWorkflowUseCase struct {
 	Shell      coreports.ShellRunner
 	Extensions coreports.ExtensionRunner
 	Worktrees  coreports.WorktreeProviderRegistry
+	Knowledge  coreports.AgentKnowledgeRetriever
 	Now        func() time.Time
 }
 
@@ -65,6 +66,7 @@ func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResu
 	}
 	svc := uc.services()
 	svc.OnProviderDeath = opts.OnProviderDeath
+	svc.Knowledge = uc.Knowledge
 	svc.OnProviderSuccess = opts.OnProviderSuccess
 	if opts.ResumeRunID != "" {
 		if opts.DryRun {
@@ -95,6 +97,7 @@ func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResu
 		Inputs:                prepared.resolvedInputs,
 		WorkingDir:            opts.WorkingDir,
 		Workspace:             opts.Workspace,
+		Actor:                 opts.Actor,
 		Pause:                 opts.Pause,
 		Tag:                   opts.Tag,
 		Source:                opts.Source,
@@ -143,6 +146,7 @@ func (uc *RunWorkflowUseCase) services() handlers.Services {
 		Shell:      uc.Shell,
 		Extensions: uc.Extensions,
 		Worktrees:  uc.Worktrees,
+		Knowledge:  uc.Knowledge,
 		Now:        uc.Now,
 	}
 }

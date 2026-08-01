@@ -222,6 +222,7 @@ func (m *Manager) startResumedService(runID string, req *RunWorkflowRequest) (Wo
 	if err != nil {
 		return WorkflowRun{}, err
 	}
+	uc.Knowledge = m.knowledge
 	providers := m.providersUsedByWorkflow(context.Background(), req.WorkflowRef)
 	unhealthy := m.unhealthyProviders(providers)
 	if !req.AllowUnhealthyProvider && len(unhealthy) > 0 {

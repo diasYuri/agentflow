@@ -29,6 +29,10 @@ type Config struct {
 	PiPath                              string
 	OpencodePath                        string
 	FakeProviderPath                    string
+	EmbeddingProvider                   string
+	EmbeddingBaseURL                    string
+	EmbeddingModel                      string
+	EmbeddingAPIKeyEnv                  string
 }
 
 func DefaultConfig() Config {

@@ -15,19 +15,24 @@ import (
 
 	"github.com/thejerf/suture/v4"
 
+	appknowledge "github.com/diasYuri/agentflow/internal/app/knowledge"
+	coremaestro "github.com/diasYuri/agentflow/internal/core/maestro"
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
 	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type Server struct {
-	cfg           Config
-	manager       *Manager
-	health        *coreports.MultiProviderHealth
-	startedAt     time.Time
-	stop          context.CancelFunc
-	logger        *slog.Logger
-	scopeResolver workspaceContextResolver
+	cfg            Config
+	manager        *Manager
+	health         *coreports.MultiProviderHealth
+	startedAt      time.Time
+	stop           context.CancelFunc
+	logger         *slog.Logger
+	scopeResolver  workspaceContextResolver
+	knowledge      *appknowledge.Service
+	knowledgeActor coremaestro.Actor
+	reviewerActor  coremaestro.Actor
 }
 
 type workspaceContextResolver interface {
@@ -47,6 +52,11 @@ func NewServer(cfg Config, manager *Manager, startedAt time.Time, stop context.C
 
 func (s *Server) SetWorkflowDefinitionScopeResolver(resolver workspaceContextResolver) {
 	s.scopeResolver = resolver
+}
+
+func (s *Server) SetKnowledgeService(service *appknowledge.Service, actor coremaestro.Actor) {
+	s.knowledge, s.knowledgeActor = service, actor
+	s.reviewerActor = coremaestro.Actor{ID: actor.ID, Kind: coremaestro.ActorService, DisplayName: "agentflow-reviewer"}
 }
 
 func (s *Server) Serve(ctx context.Context) error {
@@ -98,6 +108,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/v1/workflows/", s.handleWorkflow)
 	mux.HandleFunc("/v1/providers/health", s.handleProviderHealth)
 	mux.HandleFunc("/v1/heal-jobs", s.handleHealJobs)
+	mux.HandleFunc("/v1/knowledge/", s.handleKnowledge)
 	registerDebugRoutes(mux)
 	return mux
 }

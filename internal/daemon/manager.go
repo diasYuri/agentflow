@@ -18,6 +18,7 @@ import (
 	executionapp "github.com/diasYuri/agentflow/internal/app/execution"
 	"github.com/diasYuri/agentflow/internal/bootstrap"
 	coreexecution "github.com/diasYuri/agentflow/internal/core/execution"
+	coremaestro "github.com/diasYuri/agentflow/internal/core/maestro"
 	"github.com/diasYuri/agentflow/internal/core/ports"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
@@ -29,14 +30,16 @@ type serviceAdder interface {
 }
 
 type Manager struct {
-	cfg           Config
-	runSupervisor serviceAdder
-	logger        *slog.Logger
-	store         RunStore
-	workflowRepo  ports.WorkflowRepository
-	workflowDefs  *WorkflowDefinitionService
-	breaker       *CircuitBreaker
-	executions    *executionapp.Service
+	cfg            Config
+	runSupervisor  serviceAdder
+	logger         *slog.Logger
+	store          RunStore
+	workflowRepo   ports.WorkflowRepository
+	workflowDefs   *WorkflowDefinitionService
+	breaker        *CircuitBreaker
+	executions     *executionapp.Service
+	knowledge      ports.AgentKnowledgeRetriever
+	knowledgeActor coremaestro.Actor
 
 	mu           sync.Mutex
 	records      map[string]*runRecord
@@ -107,6 +110,10 @@ func (m *Manager) SetCircuitBreaker(b *CircuitBreaker) {
 
 func (m *Manager) SetExecutionService(service *executionapp.Service) {
 	m.executions = service
+}
+
+func (m *Manager) SetKnowledge(retriever ports.AgentKnowledgeRetriever, actor coremaestro.Actor) {
+	m.knowledge, m.knowledgeActor = retriever, actor
 }
 
 func (m *Manager) CircuitBreaker() *CircuitBreaker {
@@ -394,6 +401,7 @@ func (m *Manager) startRunLocked(runID string) {
 		m.persistLocked(record.run)
 		return
 	}
+	uc.Knowledge = m.knowledge
 	resume := record.run.ResumeQueued
 	service := NewWorkflowRunService(m, uc, req, runID, resume)
 	if binding, err := m.startWorkflowExecutionAttempt(&record.run); err != nil {

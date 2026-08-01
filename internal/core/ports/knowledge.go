@@ -57,3 +57,57 @@ type KnowledgeAuthorizer interface {
 	AuthorizeKnowledge(context.Context, maestro.Actor, knowledge.Item) error
 	AuthorizeSkill(context.Context, maestro.Actor, knowledge.Skill) error
 }
+
+type KnowledgeMutationAuthorizer interface {
+	AuthorizeKnowledgeWrite(context.Context, maestro.Actor, knowledge.Item) error
+	AuthorizeSkillWrite(context.Context, maestro.Actor, knowledge.Skill) error
+	AuthorizeSkillReview(context.Context, maestro.Actor, knowledge.Skill) error
+	AuthorizeKnowledgeMembership(context.Context, maestro.Actor, coreworkspace.Context) error
+}
+
+type KnowledgeMembershipStore interface {
+	GrantKnowledgeRole(context.Context, knowledge.Membership) error
+	RevokeKnowledgeRole(context.Context, coreworkspace.Context, string) error
+	ListKnowledgeRoles(context.Context, coreworkspace.Context) ([]knowledge.Membership, error)
+}
+
+type EmbeddingProvider interface {
+	Embed(context.Context, []string) ([][]float32, error)
+}
+
+type KnowledgeVector struct {
+	ID          string
+	IsSkill     bool
+	Scope       coreworkspace.Context
+	ContentHash string
+	Model       string
+	Values      []float32
+}
+
+type KnowledgeVectorStore interface {
+	SaveKnowledgeVector(context.Context, KnowledgeVector) error
+	RemoveKnowledgeVector(context.Context, coreworkspace.Context, string, bool) error
+	ListKnowledgeVectors(context.Context, coreworkspace.Context, bool) ([]KnowledgeVector, error)
+}
+
+type AgentKnowledgeRequest struct {
+	Scope       coreworkspace.Context
+	Actor       maestro.Actor
+	RunID       string
+	NodeID      string
+	Query       string
+	WriteAccess bool
+}
+
+type AgentKnowledgeItem struct {
+	Reference  string
+	Content    string
+	Trust      knowledge.Trust
+	Provenance string
+	Score      float64
+}
+
+type AgentKnowledgeRetriever interface {
+	RetrieveAgentKnowledge(context.Context, AgentKnowledgeRequest) ([]AgentKnowledgeItem, bool, string, error)
+	StoreAgentMemory(context.Context, AgentKnowledgeRequest, string) error
+}

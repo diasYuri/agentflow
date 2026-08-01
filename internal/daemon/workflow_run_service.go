@@ -72,6 +72,7 @@ func (s *WorkflowRunService) Serve(ctx context.Context) error {
 		opts = resumeOptions(s.req, s.runID)
 	}
 	opts.Pause = s.pause
+	opts.Actor = s.manager.knowledgeActor
 	result, err := s.uc.Run(runCtx, opts)
 	s.finishExecution(result, err)
 	s.manager.finish(s.runID, result, err)

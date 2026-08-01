@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	appknowledge "github.com/diasYuri/agentflow/internal/app/knowledge"
+	coreknowledge "github.com/diasYuri/agentflow/internal/core/knowledge"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
 	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
@@ -20,6 +22,122 @@ import (
 type Client struct {
 	socketPath string
 	http       *http.Client
+}
+
+func (c *Client) IngestKnowledge(ctx context.Context, scope coreworkspace.Context, input KnowledgeIngestRequest) (appknowledge.IngestResult, error) {
+	var out appknowledge.IngestResult
+	err := c.do(ctx, http.MethodPost, knowledgePath(scope, "items"), input, &out)
+	return out, err
+}
+
+func (c *Client) ListKnowledge(ctx context.Context, scope coreworkspace.Context) ([]coreknowledge.Item, error) {
+	var out struct {
+		Items []coreknowledge.Item `json:"items"`
+	}
+	err := c.do(ctx, http.MethodGet, knowledgePath(scope, "items"), nil, &out)
+	return out.Items, err
+}
+
+func (c *Client) SearchKnowledge(ctx context.Context, scope coreworkspace.Context, query string) ([]appknowledge.Selection, error) {
+	var out struct {
+		Results []appknowledge.Selection `json:"results"`
+	}
+	path := knowledgePath(scope, "search")
+	if strings.Contains(path, "?") {
+		path += "&"
+	} else {
+		path += "?"
+	}
+	path += "q=" + url.QueryEscape(query)
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out.Results, err
+}
+
+func (c *Client) RemoveKnowledge(ctx context.Context, scope coreworkspace.Context, id string) (coreknowledge.Item, error) {
+	var out coreknowledge.Item
+	err := c.do(ctx, http.MethodDelete, knowledgePath(scope, "items/"+url.PathEscape(id)), nil, &out)
+	return out, err
+}
+
+func (c *Client) RebuildKnowledgeIndex(ctx context.Context, scope coreworkspace.Context) error {
+	return c.do(ctx, http.MethodPost, knowledgePath(scope, "reindex"), nil, nil)
+}
+
+func (c *Client) CreateKnowledgeSkill(ctx context.Context, scope coreworkspace.Context, input KnowledgeSkillRequest) (coreknowledge.Skill, error) {
+	var out coreknowledge.Skill
+	err := c.do(ctx, http.MethodPost, knowledgePath(scope, "skills"), input, &out)
+	return out, err
+}
+
+func (c *Client) ListKnowledgeSkills(ctx context.Context, scope coreworkspace.Context) ([]coreknowledge.Skill, error) {
+	var out struct {
+		Skills []coreknowledge.Skill `json:"skills"`
+	}
+	err := c.do(ctx, http.MethodGet, knowledgePath(scope, "skills"), nil, &out)
+	return out.Skills, err
+}
+
+func (c *Client) KnowledgeSkillAction(ctx context.Context, scope coreworkspace.Context, id, action string) (coreknowledge.Skill, error) {
+	var out coreknowledge.Skill
+	err := c.do(ctx, http.MethodPost, knowledgePath(scope, "skills/"+url.PathEscape(id)+"/"+url.PathEscape(action)), nil, &out)
+	return out, err
+}
+
+func (c *Client) GrantKnowledgeRole(ctx context.Context, scope coreworkspace.Context, membership coreknowledge.Membership) error {
+	return c.do(ctx, http.MethodPost, knowledgePath(scope, "members"), membership, nil)
+}
+
+func (c *Client) ListKnowledgeRoles(ctx context.Context, scope coreworkspace.Context) ([]coreknowledge.Membership, error) {
+	var out struct {
+		Members []coreknowledge.Membership `json:"members"`
+	}
+	err := c.do(ctx, http.MethodGet, knowledgePath(scope, "members"), nil, &out)
+	return out.Members, err
+}
+
+func (c *Client) RevokeKnowledgeRole(ctx context.Context, scope coreworkspace.Context, principal string) error {
+	path := knowledgePath(scope, "members")
+	if strings.Contains(path, "?") {
+		path += "&"
+	} else {
+		path += "?"
+	}
+	return c.do(ctx, http.MethodDelete, path+"principal="+url.QueryEscape(principal), nil, nil)
+}
+
+type KnowledgeIngestRequest struct {
+	Kind            coreknowledge.ItemKind       `json:"kind"`
+	Title           string                       `json:"title"`
+	Content         string                       `json:"content"`
+	Classification  coreknowledge.Classification `json:"classification"`
+	Source          coreknowledge.SourceKind     `json:"source"`
+	SourceReference string                       `json:"source_reference"`
+}
+
+type KnowledgeSkillRequest struct {
+	Name            string                       `json:"name"`
+	Instructions    string                       `json:"instructions"`
+	Permissions     []string                     `json:"permissions"`
+	Classification  coreknowledge.Classification `json:"classification"`
+	Source          coreknowledge.SourceKind     `json:"source"`
+	SourceReference string                       `json:"source_reference"`
+	Evidence        []coreknowledge.TestEvidence `json:"evidence"`
+}
+
+func knowledgePath(scope coreworkspace.Context, suffix string) string {
+	scope = scope.Normalize()
+	path := "/v1/knowledge/" + suffix
+	query := url.Values{}
+	if scope.WorkspaceID != coreworkspace.DefaultWorkspaceID {
+		query.Set("workspace_id", string(scope.WorkspaceID))
+	}
+	if scope.ProjectID != "" {
+		query.Set("project_id", string(scope.ProjectID))
+	}
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	return path
 }
 
 func NewClient(socketPath string) *Client {

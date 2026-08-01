@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/diasYuri/agentflow/internal/core/maestro"
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
@@ -25,6 +26,7 @@ type Services struct {
 	Shell      coreports.ShellRunner
 	Extensions coreports.ExtensionRunner
 	Worktrees  coreports.WorktreeProviderRegistry
+	Knowledge  coreports.AgentKnowledgeRetriever
 	Now        func() time.Time
 	// OnProviderDeath is invoked when an agent subprocess dies
 	// during a run. The daemon wires this to its circuit breaker.
@@ -43,6 +45,7 @@ type Options struct {
 	MaxConcurrency int
 	WorkingDir     string
 	Workspace      coreworkspace.Context
+	Actor          maestro.Actor
 	DryRun         bool
 	Pause          PauseSignaller
 	Tag            string
@@ -100,6 +103,7 @@ type ExecutionRequest struct {
 	Inputs                map[string]any
 	WorkingDir            string
 	Workspace             coreworkspace.Context
+	Actor                 maestro.Actor
 	Pause                 PauseSignaller
 	Tag                   string
 	Source                corerun.RunSource

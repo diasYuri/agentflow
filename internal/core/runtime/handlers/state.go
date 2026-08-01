@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/sync/semaphore"
 
+	"github.com/diasYuri/agentflow/internal/core/maestro"
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
@@ -15,6 +16,7 @@ import (
 type ExecutionState struct {
 	runID                 string
 	workspace             coreworkspace.Context
+	actor                 maestro.Actor
 	workflowPath          string
 	plan                  coreworkflow.ExecutionPlan
 	inputs                map[string]any

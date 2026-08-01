@@ -66,6 +66,7 @@ func (e *Executor) execute(ctx context.Context, req ExecutionRequest) (Result, e
 	}
 	state := newExecutionState(runID, req.Plan, req.Inputs, secrets, corerun.NewSecretMasker(secrets), now)
 	state.workspace = req.Workspace.Normalize()
+	state.actor = req.Actor
 	state.workflowPath = req.WorkflowSourcePath
 	state.pause = req.Pause
 	state.tag = req.Tag

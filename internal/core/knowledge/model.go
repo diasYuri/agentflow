@@ -96,6 +96,35 @@ func ContentHash(content string) string {
 	return hex.EncodeToString(digest[:])
 }
 
+type Role string
+
+const (
+	RoleReader   Role = "reader"
+	RoleEditor   Role = "editor"
+	RoleReviewer Role = "reviewer"
+	RoleOwner    Role = "owner"
+)
+
+func (r Role) Valid() bool {
+	return r == RoleReader || r == RoleEditor || r == RoleReviewer || r == RoleOwner
+}
+
+type Membership struct {
+	Scope     coreworkspace.Context `json:"scope"`
+	Principal string                `json:"principal"`
+	Role      Role                  `json:"role"`
+}
+
+func (m Membership) Validate() error {
+	if err := m.Scope.Normalize().Validate(); err != nil {
+		return fmt.Errorf("invalid membership scope: %w", err)
+	}
+	if strings.TrimSpace(m.Principal) == "" || !m.Role.Valid() {
+		return fmt.Errorf("membership principal and role are required")
+	}
+	return nil
+}
+
 type Item struct {
 	ID             string                `json:"id"`
 	Scope          coreworkspace.Context `json:"scope"`
@@ -222,6 +251,9 @@ func (s Skill) Validate() error {
 		}
 		if err := s.Reviewer.Validate(); err != nil {
 			return err
+		}
+		if s.Reviewer.ID == s.Author.ID && s.Reviewer.Kind == s.Author.Kind {
+			return fmt.Errorf("approved skill reviewer must differ from author")
 		}
 		if !s.HasPassingEvidence() {
 			return fmt.Errorf("approved skill requires passing test evidence")
