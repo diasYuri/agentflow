@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -16,15 +17,21 @@ import (
 
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type Server struct {
-	cfg       Config
-	manager   *Manager
-	health    *coreports.MultiProviderHealth
-	startedAt time.Time
-	stop      context.CancelFunc
-	logger    *slog.Logger
+	cfg           Config
+	manager       *Manager
+	health        *coreports.MultiProviderHealth
+	startedAt     time.Time
+	stop          context.CancelFunc
+	logger        *slog.Logger
+	scopeResolver workspaceContextResolver
+}
+
+type workspaceContextResolver interface {
+	ResolveContext(context.Context, string, string) (coreworkspace.Context, error)
 }
 
 func NewServer(cfg Config, manager *Manager, startedAt time.Time, stop context.CancelFunc, logger *slog.Logger, health ...*coreports.MultiProviderHealth) *Server {
@@ -36,6 +43,10 @@ func NewServer(cfg Config, manager *Manager, startedAt time.Time, stop context.C
 		resolvedHealth = health[0]
 	}
 	return &Server{cfg: cfg, manager: manager, health: resolvedHealth, startedAt: startedAt, stop: stop, logger: logger}
+}
+
+func (s *Server) SetWorkflowDefinitionScopeResolver(resolver workspaceContextResolver) {
+	s.scopeResolver = resolver
 }
 
 func (s *Server) Serve(ctx context.Context) error {
@@ -189,9 +200,14 @@ func (s *Server) handleHealJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWorkflowDefinitions(w http.ResponseWriter, r *http.Request) {
+	scope, err := s.workflowDefinitionScope(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
-		definitions, err := s.manager.ListWorkflowDefinitions(r.Context())
+		definitions, err := s.manager.ListWorkflowDefinitionsInWorkspace(r.Context(), scope)
 		if err != nil {
 			writeError(w, statusForWorkflowDefinitionError(err), err.Error())
 			return
@@ -203,16 +219,25 @@ func (s *Server) handleWorkflowDefinitions(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		definition, err := s.manager.CreateWorkflowDefinition(r.Context(), spec)
+		definition, err := s.manager.CreateWorkflowDefinitionInWorkspace(r.Context(), scope, spec)
 		if err != nil {
 			writeError(w, statusForWorkflowDefinitionError(err), err.Error())
 			return
 		}
-		w.Header().Set("Location", "/v1/workflow-definitions/"+definition.ID)
+		w.Header().Set("Location", workflowDefinitionLocation(scope, definition.ID))
 		writeJSON(w, http.StatusCreated, WorkflowDefinitionResponse{WorkflowDefinition: definition})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+func workflowDefinitionLocation(scope coreworkspace.Context, id string) string {
+	scope = scope.Normalize()
+	query := url.Values{"workspace_id": {string(scope.WorkspaceID)}}
+	if scope.ProjectID != "" {
+		query.Set("project_id", string(scope.ProjectID))
+	}
+	return "/v1/workflow-definitions/" + url.PathEscape(id) + "?" + query.Encode()
 }
 
 func (s *Server) handleWorkflowDefinition(w http.ResponseWriter, r *http.Request) {
@@ -222,9 +247,14 @@ func (s *Server) handleWorkflowDefinition(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "workflow definition not found")
 		return
 	}
+	scope, err := s.workflowDefinitionScope(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
-		definition, err := s.manager.GetWorkflowDefinition(r.Context(), id)
+		definition, err := s.manager.GetWorkflowDefinitionInWorkspace(r.Context(), scope, id)
 		if err != nil {
 			writeError(w, statusForWorkflowDefinitionError(err), err.Error())
 			return
@@ -236,14 +266,14 @@ func (s *Server) handleWorkflowDefinition(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		definition, err := s.manager.UpdateWorkflowDefinition(r.Context(), id, spec)
+		definition, err := s.manager.UpdateWorkflowDefinitionInWorkspace(r.Context(), scope, id, spec)
 		if err != nil {
 			writeError(w, statusForWorkflowDefinitionError(err), err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, WorkflowDefinitionResponse{WorkflowDefinition: definition})
 	case http.MethodDelete:
-		if err := s.manager.DeleteWorkflowDefinition(r.Context(), id); err != nil {
+		if err := s.manager.DeleteWorkflowDefinitionInWorkspace(r.Context(), scope, id); err != nil {
 			writeError(w, statusForWorkflowDefinitionError(err), err.Error())
 			return
 		}
@@ -251,6 +281,24 @@ func (s *Server) handleWorkflowDefinition(w http.ResponseWriter, r *http.Request
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+func (s *Server) workflowDefinitionScope(r *http.Request) (coreworkspace.Context, error) {
+	scope := coreworkspace.Context{
+		WorkspaceID: coreworkspace.WorkspaceID(r.URL.Query().Get("workspace_id")),
+		ProjectID:   coreworkspace.ProjectID(r.URL.Query().Get("project_id")),
+	}.Normalize()
+	if s.scopeResolver != nil {
+		resolved, err := s.scopeResolver.ResolveContext(r.Context(), string(scope.WorkspaceID), string(scope.ProjectID))
+		if err != nil {
+			return coreworkspace.Context{}, fmt.Errorf("resolve workspace context: %w", err)
+		}
+		return resolved, nil
+	}
+	if err := scope.Validate(); err != nil {
+		return coreworkspace.Context{}, fmt.Errorf("invalid workspace context: %w", err)
+	}
+	return scope, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

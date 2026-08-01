@@ -22,6 +22,7 @@ import (
 	"github.com/diasYuri/agentflow/internal/app"
 	workspaceapp "github.com/diasYuri/agentflow/internal/app/workspace"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 	"github.com/diasYuri/agentflow/internal/daemon"
 )
 
@@ -75,6 +76,11 @@ type WorkflowDefinitionClient interface {
 	WorkflowDefinition(ctx context.Context, id string) (daemon.WorkflowDefinitionResponse, error)
 	UpdateWorkflowDefinition(ctx context.Context, id string, spec workflow.WorkflowSpec) (daemon.WorkflowDefinitionResponse, error)
 	DeleteWorkflowDefinition(ctx context.Context, id string) error
+	ListWorkflowDefinitionsInWorkspace(ctx context.Context, scope coreworkspace.Context) (daemon.WorkflowDefinitionsResponse, error)
+	CreateWorkflowDefinitionInWorkspace(ctx context.Context, scope coreworkspace.Context, spec workflow.WorkflowSpec) (daemon.WorkflowDefinitionResponse, error)
+	WorkflowDefinitionInWorkspace(ctx context.Context, scope coreworkspace.Context, id string) (daemon.WorkflowDefinitionResponse, error)
+	UpdateWorkflowDefinitionInWorkspace(ctx context.Context, scope coreworkspace.Context, id string, spec workflow.WorkflowSpec) (daemon.WorkflowDefinitionResponse, error)
+	DeleteWorkflowDefinitionInWorkspace(ctx context.Context, scope coreworkspace.Context, id string) error
 }
 
 type WorkflowRunClient interface {

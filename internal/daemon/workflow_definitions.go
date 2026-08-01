@@ -10,21 +10,26 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 var ErrWorkflowDefinitionConflict = errors.New("workflow definition conflict")
 var ErrWorkflowDefinitionInvalid = errors.New("workflow definition invalid")
 
 type WorkflowDefinitionRecord struct {
-	ID        string
-	Name      string
-	SpecJSON  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID          string
+	WorkspaceID string
+	ProjectID   string
+	Name        string
+	SpecJSON    string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type WorkflowDefinition struct {
 	ID          string                         `json:"id"`
+	WorkspaceID string                         `json:"workspace_id"`
+	ProjectID   string                         `json:"project_id,omitempty"`
 	Name        string                         `json:"name"`
 	Version     string                         `json:"version"`
 	Description string                         `json:"description,omitempty"`
@@ -39,6 +44,8 @@ type WorkflowDefinition struct {
 
 type WorkflowDefinitionSummary struct {
 	ID          string    `json:"id"`
+	WorkspaceID string    `json:"workspace_id"`
+	ProjectID   string    `json:"project_id,omitempty"`
 	Name        string    `json:"name"`
 	Version     string    `json:"version"`
 	Description string    `json:"description,omitempty"`
@@ -59,7 +66,15 @@ func NewWorkflowDefinitionService(store *SQLiteRunStore, rootDir string) *Workfl
 }
 
 func (s *WorkflowDefinitionService) Load(ctx context.Context, ref string) (*workflow.WorkflowSpec, string, error) {
-	record, err := s.lookupRecord(ctx, ref)
+	return s.LoadInWorkspace(ctx, coreworkspace.Context{}, ref)
+}
+
+func (s *WorkflowDefinitionService) LoadInWorkspace(ctx context.Context, scope coreworkspace.Context, ref string) (*workflow.WorkflowSpec, string, error) {
+	scope, err := normalizeDefinitionScope(scope)
+	if err != nil {
+		return nil, "", err
+	}
+	record, err := s.lookupRecordInWorkspace(ctx, scope, ref)
 	if err != nil {
 		return nil, "", err
 	}
@@ -70,14 +85,22 @@ func (s *WorkflowDefinitionService) Load(ctx context.Context, ref string) (*work
 	if err := s.ensureMirror(def); err != nil {
 		return nil, "", err
 	}
-	return &def.Spec, s.definitionPath(def.ID), nil
+	return &def.Spec, s.definitionPathFor(def), nil
 }
 
 func (s *WorkflowDefinitionService) List(ctx context.Context) ([]WorkflowDefinitionSummary, error) {
+	return s.ListInWorkspace(ctx, coreworkspace.Context{})
+}
+
+func (s *WorkflowDefinitionService) ListInWorkspace(ctx context.Context, scope coreworkspace.Context) ([]WorkflowDefinitionSummary, error) {
 	if s == nil || s.store == nil {
 		return nil, fmt.Errorf("workflow definition store is not configured")
 	}
-	records, err := s.store.LoadWorkflowDefinitions(ctx)
+	scope, err := normalizeDefinitionScope(scope)
+	if err != nil {
+		return nil, err
+	}
+	records, err := s.store.LoadWorkflowDefinitionsInScope(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +116,15 @@ func (s *WorkflowDefinitionService) List(ctx context.Context) ([]WorkflowDefinit
 }
 
 func (s *WorkflowDefinitionService) Get(ctx context.Context, id string) (WorkflowDefinition, error) {
-	record, err := s.getRecordByID(ctx, id)
+	return s.GetInWorkspace(ctx, coreworkspace.Context{}, id)
+}
+
+func (s *WorkflowDefinitionService) GetInWorkspace(ctx context.Context, scope coreworkspace.Context, id string) (WorkflowDefinition, error) {
+	scope, err := normalizeDefinitionScope(scope)
+	if err != nil {
+		return WorkflowDefinition{}, err
+	}
+	record, err := s.getRecordByIDInWorkspace(ctx, scope, id)
 	if err != nil {
 		return WorkflowDefinition{}, err
 	}
@@ -108,8 +139,16 @@ func (s *WorkflowDefinitionService) Get(ctx context.Context, id string) (Workflo
 }
 
 func (s *WorkflowDefinitionService) Create(ctx context.Context, spec workflow.WorkflowSpec) (WorkflowDefinition, error) {
+	return s.CreateInWorkspace(ctx, coreworkspace.Context{}, spec)
+}
+
+func (s *WorkflowDefinitionService) CreateInWorkspace(ctx context.Context, scope coreworkspace.Context, spec workflow.WorkflowSpec) (WorkflowDefinition, error) {
 	if s == nil || s.store == nil {
 		return WorkflowDefinition{}, fmt.Errorf("workflow definition store is not configured")
+	}
+	scope, err := normalizeDefinitionScope(scope)
+	if err != nil {
+		return WorkflowDefinition{}, err
 	}
 	prepared, specJSON, err := prepareWorkflowDefinitionSpec(spec)
 	if err != nil {
@@ -117,13 +156,15 @@ func (s *WorkflowDefinitionService) Create(ctx context.Context, spec workflow.Wo
 	}
 	now := time.Now().UTC()
 	record := WorkflowDefinitionRecord{
-		ID:        uuid.NewString(),
-		Name:      prepared.Name,
-		SpecJSON:  string(specJSON),
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:          uuid.NewString(),
+		WorkspaceID: string(scope.WorkspaceID),
+		ProjectID:   string(scope.ProjectID),
+		Name:        prepared.Name,
+		SpecJSON:    string(specJSON),
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
-	def, err := workflowDefinitionFromSpec(record.ID, record.Name, prepared, record.CreatedAt, record.UpdatedAt)
+	def, err := workflowDefinitionFromRecord(record, prepared)
 	if err != nil {
 		return WorkflowDefinition{}, err
 	}
@@ -144,7 +185,7 @@ func (s *WorkflowDefinitionService) Create(ctx context.Context, spec workflow.Wo
 		return WorkflowDefinition{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		_ = os.Remove(s.definitionPath(def.ID))
+		_ = os.Remove(s.definitionPathFor(def))
 		return WorkflowDefinition{}, translateWorkflowDefinitionDBError(err)
 	}
 	committed = true
@@ -152,10 +193,18 @@ func (s *WorkflowDefinitionService) Create(ctx context.Context, spec workflow.Wo
 }
 
 func (s *WorkflowDefinitionService) Update(ctx context.Context, id string, spec workflow.WorkflowSpec) (WorkflowDefinition, error) {
+	return s.UpdateInWorkspace(ctx, coreworkspace.Context{}, id, spec)
+}
+
+func (s *WorkflowDefinitionService) UpdateInWorkspace(ctx context.Context, scope coreworkspace.Context, id string, spec workflow.WorkflowSpec) (WorkflowDefinition, error) {
 	if s == nil || s.store == nil {
 		return WorkflowDefinition{}, fmt.Errorf("workflow definition store is not configured")
 	}
-	current, err := s.getRecordByID(ctx, id)
+	scope, err := normalizeDefinitionScope(scope)
+	if err != nil {
+		return WorkflowDefinition{}, err
+	}
+	current, err := s.getRecordByIDInWorkspace(ctx, scope, id)
 	if err != nil {
 		return WorkflowDefinition{}, err
 	}
@@ -165,13 +214,15 @@ func (s *WorkflowDefinitionService) Update(ctx context.Context, id string, spec 
 	}
 	now := time.Now().UTC()
 	updated := WorkflowDefinitionRecord{
-		ID:        current.ID,
-		Name:      prepared.Name,
-		SpecJSON:  string(specJSON),
-		CreatedAt: current.CreatedAt,
-		UpdatedAt: now,
+		ID:          current.ID,
+		WorkspaceID: string(scope.WorkspaceID),
+		ProjectID:   string(scope.ProjectID),
+		Name:        prepared.Name,
+		SpecJSON:    string(specJSON),
+		CreatedAt:   current.CreatedAt,
+		UpdatedAt:   now,
 	}
-	def, err := workflowDefinitionFromSpec(updated.ID, updated.Name, prepared, updated.CreatedAt, updated.UpdatedAt)
+	def, err := workflowDefinitionFromRecord(updated, prepared)
 	if err != nil {
 		return WorkflowDefinition{}, err
 	}
@@ -202,10 +253,18 @@ func (s *WorkflowDefinitionService) Update(ctx context.Context, id string, spec 
 }
 
 func (s *WorkflowDefinitionService) Delete(ctx context.Context, id string) error {
+	return s.DeleteInWorkspace(ctx, coreworkspace.Context{}, id)
+}
+
+func (s *WorkflowDefinitionService) DeleteInWorkspace(ctx context.Context, scope coreworkspace.Context, id string) error {
 	if s == nil || s.store == nil {
 		return fmt.Errorf("workflow definition store is not configured")
 	}
-	current, err := s.getRecordByID(ctx, id)
+	scope, err := normalizeDefinitionScope(scope)
+	if err != nil {
+		return err
+	}
+	current, err := s.getRecordByIDInWorkspace(ctx, scope, id)
 	if err != nil {
 		return err
 	}
@@ -219,10 +278,10 @@ func (s *WorkflowDefinitionService) Delete(ctx context.Context, id string) error
 			_ = tx.Rollback()
 		}
 	}()
-	if err := deleteWorkflowDefinitionTx(ctx, tx, id); err != nil {
+	if err := deleteWorkflowDefinitionTx(ctx, tx, current); err != nil {
 		return err
 	}
-	if err := os.Remove(s.definitionPath(id)); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(s.definitionPathFor(WorkflowDefinition{ID: current.ID, WorkspaceID: current.WorkspaceID, ProjectID: current.ProjectID})); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

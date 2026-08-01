@@ -310,6 +310,8 @@ const (
 type Artifact struct {
 	ID           string       `json:"id"`
 	RunID        string       `json:"run_id"`
+	WorkspaceID  string       `json:"workspace_id"`
+	ProjectID    string       `json:"project_id,omitempty"`
 	NodeID       string       `json:"node_id,omitempty"`
 	InstanceID   string       `json:"instance_id,omitempty"`
 	Name         string       `json:"name"`

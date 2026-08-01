@@ -9,6 +9,7 @@ import (
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	"github.com/diasYuri/agentflow/internal/core/runtime/handlers"
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type RunWorkflowUseCase struct {
@@ -48,6 +49,9 @@ func (uc *RunWorkflowUseCase) Validate(ctx context.Context, ref string) (corewor
 }
 
 func (uc *RunWorkflowUseCase) DryRun(ctx context.Context, opts RunOptions) (coreworkflow.ExecutionPlan, map[string]any, error) {
+	if err := validateWorkspaceContext(opts.Workspace); err != nil {
+		return coreworkflow.ExecutionPlan{}, nil, err
+	}
 	prepared, err := uc.prepareRunWorkflow(ctx, opts)
 	if err != nil {
 		return coreworkflow.ExecutionPlan{}, nil, err
@@ -56,6 +60,9 @@ func (uc *RunWorkflowUseCase) DryRun(ctx context.Context, opts RunOptions) (core
 }
 
 func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResult, error) {
+	if err := validateWorkspaceContext(opts.Workspace); err != nil {
+		return RunResult{}, err
+	}
 	svc := uc.services()
 	svc.OnProviderDeath = opts.OnProviderDeath
 	svc.OnProviderSuccess = opts.OnProviderSuccess
@@ -95,6 +102,13 @@ func (uc *RunWorkflowUseCase) Run(ctx context.Context, opts RunOptions) (RunResu
 		RefinedGoal:           opts.RefinedGoal,
 		GeneratedWorkflowPath: opts.GeneratedWorkflowPath,
 	})
+}
+
+func validateWorkspaceContext(scope coreworkspace.Context) error {
+	if err := scope.Normalize().Validate(); err != nil {
+		return fmt.Errorf("invalid workspace context: %w", err)
+	}
+	return nil
 }
 
 func (uc *RunWorkflowUseCase) prepareRunWorkflow(ctx context.Context, opts RunOptions) (workflowPreparation, error) {

@@ -72,7 +72,7 @@ func (e *Executor) setupWorktree(ctx context.Context, state *ExecutionState, pla
 		MediaType:    "application/json",
 		Kind:         corerun.ArtifactKindCustom,
 	}
-	if err := e.svc.Runs.SaveArtifact(ctx, state.runID, art, maskedData); err != nil {
+	if err := e.saveScopedArtifact(ctx, state, art, maskedData); err != nil {
 		return fmt.Errorf("failed to save worktree status artifact: %w", err)
 	}
 	state.recordArtifact(1)

@@ -19,6 +19,24 @@ func (s *WorkflowDefinitionService) definitionPath(id string) string {
 	return filepath.Join(s.rootDir, id+".json")
 }
 
+func (s *WorkflowDefinitionService) definitionPathFor(def WorkflowDefinition) string {
+	root := s.rootDir
+	workspaceID := normalizeDefinitionWorkspace(def.WorkspaceID)
+	projectID := normalizeDefinitionProject(def.ProjectID)
+	if workspaceID != "default" {
+		root = filepath.Join(filepath.Dir(filepath.Dir(s.rootDir)), "workspaces", workspaceID, "workflows", "internal")
+	}
+	if projectID != "" {
+		base := filepath.Dir(filepath.Dir(s.rootDir))
+		if workspaceID == "default" {
+			root = filepath.Join(base, "projects", projectID, "workflows", "internal")
+		} else {
+			root = filepath.Join(base, "workspaces", workspaceID, "projects", projectID, "workflows", "internal")
+		}
+	}
+	return filepath.Join(root, def.ID+".json")
+}
+
 func (s *WorkflowDefinitionService) ensureMirror(def WorkflowDefinition) error {
 	if s == nil {
 		return fmt.Errorf("workflow definition service is not configured")
@@ -27,7 +45,7 @@ func (s *WorkflowDefinitionService) ensureMirror(def WorkflowDefinition) error {
 	if err != nil {
 		return err
 	}
-	return s.ensureMirrorBytes(def.ID, specJSON)
+	return s.ensureMirrorPath(s.definitionPathFor(def), specJSON)
 }
 
 func (s *WorkflowDefinitionService) writeMirrorForRecord(record WorkflowDefinitionRecord) error {
@@ -35,11 +53,14 @@ func (s *WorkflowDefinitionService) writeMirrorForRecord(record WorkflowDefiniti
 	if err := json.Unmarshal([]byte(record.SpecJSON), &spec); err != nil {
 		return err
 	}
-	return s.ensureMirror(WorkflowDefinition{ID: record.ID, Spec: spec})
+	return s.ensureMirror(WorkflowDefinition{ID: record.ID, WorkspaceID: record.WorkspaceID, ProjectID: record.ProjectID, Spec: spec})
 }
 
 func (s *WorkflowDefinitionService) ensureMirrorBytes(id string, data []byte) error {
-	path := s.definitionPath(id)
+	return s.ensureMirrorPath(s.definitionPath(id), data)
+}
+
+func (s *WorkflowDefinitionService) ensureMirrorPath(path string, data []byte) error {
 	if existing, err := os.ReadFile(path); err == nil {
 		if bytes.Equal(existing, append(append([]byte(nil), data...), '\n')) {
 			return nil

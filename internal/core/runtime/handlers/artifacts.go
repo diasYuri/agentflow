@@ -39,7 +39,7 @@ func (e *Executor) saveNodeArtifacts(
 			Kind:         corerun.ArtifactKindStdout,
 		}
 		masked := []byte(state.masker.MaskString(result.Stdout))
-		if err := e.svc.Runs.SaveArtifact(ctx, state.runID, art, masked); err == nil {
+		if err := e.saveScopedArtifact(ctx, state, art, masked); err == nil {
 			refs = append(refs, corerun.ArtifactRef{ID: art.ID, Name: art.Name, MediaType: art.MediaType})
 			state.recordArtifact(1)
 			_ = e.emitState(ctx, state, corerun.Event{Type: "artifact.created", NodeID: node.ID, InstanceID: result.InstanceID, Data: map[string]any{"id": art.ID, "name": art.Name, "kind": art.Kind, "size_bytes": art.SizeBytes}})
@@ -58,7 +58,7 @@ func (e *Executor) saveNodeArtifacts(
 			Kind:         corerun.ArtifactKindStderr,
 		}
 		masked := []byte(state.masker.MaskString(result.Stderr))
-		if err := e.svc.Runs.SaveArtifact(ctx, state.runID, art, masked); err == nil {
+		if err := e.saveScopedArtifact(ctx, state, art, masked); err == nil {
 			refs = append(refs, corerun.ArtifactRef{ID: art.ID, Name: art.Name, MediaType: art.MediaType})
 			state.recordArtifact(1)
 			_ = e.emitState(ctx, state, corerun.Event{Type: "artifact.created", NodeID: node.ID, InstanceID: result.InstanceID, Data: map[string]any{"id": art.ID, "name": art.Name, "kind": art.Kind, "size_bytes": art.SizeBytes}})
@@ -91,7 +91,7 @@ func (e *Executor) saveNodeArtifacts(
 			Kind:         corerun.ArtifactKindResult,
 		}
 		masked := []byte(state.masker.MaskString(string(data)))
-		if err := e.svc.Runs.SaveArtifact(ctx, state.runID, art, masked); err == nil {
+		if err := e.saveScopedArtifact(ctx, state, art, masked); err == nil {
 			refs = append(refs, corerun.ArtifactRef{ID: art.ID, Name: art.Name, MediaType: art.MediaType})
 			state.recordArtifact(1)
 			_ = e.emitState(ctx, state, corerun.Event{Type: "artifact.created", NodeID: node.ID, InstanceID: result.InstanceID, Data: map[string]any{"id": art.ID, "name": art.Name, "kind": art.Kind, "size_bytes": art.SizeBytes}})
@@ -162,7 +162,7 @@ func (e *Executor) copyDeclaredArtifact(
 		Kind:         corerun.ArtifactKindCustom,
 		Description:  spec.Description,
 	}
-	if err := e.svc.Runs.SaveArtifact(ctx, state.runID, art, data); err != nil {
+	if err := e.saveScopedArtifact(ctx, state, art, data); err != nil {
 		return corerun.ArtifactRef{}
 	}
 	state.recordArtifact(1)

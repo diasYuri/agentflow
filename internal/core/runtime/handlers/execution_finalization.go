@@ -135,7 +135,7 @@ func (e *Executor) evaluateAndPersistWorkflowOutputs(ctx context.Context, state 
 		MediaType:    "application/json",
 		Kind:         corerun.ArtifactKindResult,
 	}
-	if err := e.svc.Runs.SaveArtifact(ctx, state.runID, art, maskedData); err != nil {
+	if err := e.saveScopedArtifact(ctx, state, art, maskedData); err != nil {
 		return fmt.Errorf("failed to save workflow outputs artifact: %w", err)
 	}
 	state.recordArtifact(1)

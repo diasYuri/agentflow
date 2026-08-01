@@ -23,7 +23,7 @@ func (e *Executor) saveWorktreeStatus(ctx context.Context, state *ExecutionState
 		MediaType:    "application/json",
 		Kind:         corerun.ArtifactKindCustom,
 	}
-	return e.svc.Runs.SaveArtifact(ctx, state.runID, art, masked)
+	return e.saveScopedArtifact(ctx, state, art, masked)
 }
 
 func (e *Executor) saveArtifact(ctx context.Context, state *ExecutionState, name string, mediaType string, data []byte) error {
@@ -35,7 +35,7 @@ func (e *Executor) saveArtifact(ctx context.Context, state *ExecutionState, name
 		MediaType:    mediaType,
 		Kind:         corerun.ArtifactKindCustom,
 	}
-	return e.svc.Runs.SaveArtifact(ctx, state.runID, art, masked)
+	return e.saveScopedArtifact(ctx, state, art, masked)
 }
 
 func (e *Executor) saveConflictsArtifact(ctx context.Context, state *ExecutionState, meta corerun.WorktreeMetadata) error {

@@ -348,6 +348,36 @@ func TestServerShouldHandleWorkflowDefinitionRoutes(t *testing.T) {
 	_ = dir
 }
 
+func TestServerWorkflowDefinitionRoutesScopeProject(t *testing.T) {
+	server, _, _ := newServerRouteFixture(t)
+	workspaceID := "4ad5e6ac-9b1c-46fc-971c-ad17abdc7d73"
+	projectID := "a154fa55-d68f-44f9-9497-c3111640a18f"
+	path := "/v1/workflow-definitions?workspace_id=" + workspaceID + "&project_id=" + projectID
+	spec := `{"version":"1","name":"deploy","nodes":[{"id":"ok","kind":"noop"}]}`
+	created := serveJSONRequest(t, server, http.MethodPost, path, strings.NewReader(spec))
+	if created.Code != http.StatusCreated {
+		t.Fatalf("expected scoped definition create, got %d: %s", created.Code, created.Body.String())
+	}
+	var body WorkflowDefinitionResponse
+	decodeRecorderBody(t, created, &body)
+	if body.WorkflowDefinition.WorkspaceID != workspaceID || body.WorkflowDefinition.ProjectID != projectID {
+		t.Fatalf("unexpected definition owner: %#v", body.WorkflowDefinition)
+	}
+	location := created.Header().Get("Location")
+	if !strings.Contains(location, "workspace_id="+workspaceID) || !strings.Contains(location, "project_id="+projectID) {
+		t.Fatalf("expected scoped location header, got %q", location)
+	}
+	if got := serveJSONRequest(t, server, http.MethodGet, location, nil); got.Code != http.StatusOK {
+		t.Fatalf("expected location to resolve scoped definition, got %d: %s", got.Code, got.Body.String())
+	}
+	if got := serveJSONRequest(t, server, http.MethodGet, "/v1/workflow-definitions/"+body.WorkflowDefinition.ID, nil); got.Code != http.StatusNotFound {
+		t.Fatalf("expected unscoped lookup to hide project definition, got %d", got.Code)
+	}
+	if got := serveJSONRequest(t, server, http.MethodGet, path, nil); got.Code != http.StatusOK {
+		t.Fatalf("expected scoped list, got %d: %s", got.Code, got.Body.String())
+	}
+}
+
 func TestServerShouldHandleWorkflowInstanceRoutes(t *testing.T) {
 	server, manager, dir := newServerRouteFixture(t)
 	server = NewServer(server.cfg, manager, time.Unix(1700000000, 0).UTC(), func() {}, nil)

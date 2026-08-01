@@ -17,7 +17,93 @@ import (
 	"github.com/thejerf/suture/v4"
 
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
+
+func TestWorkflowDefinitionsAreIsolatedByWorkspace(t *testing.T) {
+	dir := shortTempDir(t)
+	home := filepath.Join(dir, "home")
+	t.Setenv("HOME", home)
+	store, err := OpenSQLiteRunStore(context.Background(), filepath.Join(dir, "agentflowd.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	manager := NewManagerWithStore(Config{RunRoot: filepath.Join(dir, "runs")}, suture.NewSimple("workflow-definitions-isolation"), nil, store)
+	left := coreworkspace.Context{WorkspaceID: "4ad5e6ac-9b1c-46fc-971c-ad17abdc7d73"}
+	right := coreworkspace.Context{WorkspaceID: "a154fa55-d68f-44f9-9497-c3111640a18f"}
+	spec := coreworkflow.WorkflowSpec{Version: "1", Name: "deploy", Nodes: []coreworkflow.NodeSpec{{ID: "ok", Kind: coreworkflow.NodeKindNoop}}}
+	leftDefinition, err := manager.CreateWorkflowDefinitionInWorkspace(context.Background(), left, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rightDefinition, err := manager.CreateWorkflowDefinitionInWorkspace(context.Background(), right, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leftDefinition.ID == rightDefinition.ID {
+		t.Fatal("expected definitions to have distinct IDs")
+	}
+	if _, err := manager.GetWorkflowDefinitionInWorkspace(context.Background(), left, rightDefinition.ID); !os.IsNotExist(err) {
+		t.Fatalf("expected definition in another workspace to be hidden, got %v", err)
+	}
+	leftList, err := manager.ListWorkflowDefinitionsInWorkspace(context.Background(), left)
+	if err != nil || len(leftList) != 1 || leftList[0].Name != "deploy" {
+		t.Fatalf("unexpected left workspace definitions: %#v, %v", leftList, err)
+	}
+	rightList, err := manager.ListWorkflowDefinitionsInWorkspace(context.Background(), right)
+	if err != nil || len(rightList) != 1 || rightList[0].Name != "deploy" {
+		t.Fatalf("unexpected right workspace definitions: %#v, %v", rightList, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agentflow", "workspaces", string(left.WorkspaceID), "workflows", "internal", leftDefinition.ID+".json")); err != nil {
+		t.Fatalf("expected workspace-specific mirror: %v", err)
+	}
+}
+
+func TestWorkflowDefinitionsAreIsolatedByProject(t *testing.T) {
+	dir := shortTempDir(t)
+	home := filepath.Join(dir, "home")
+	t.Setenv("HOME", home)
+	store, err := OpenSQLiteRunStore(context.Background(), filepath.Join(dir, "agentflowd.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	manager := NewManagerWithStore(Config{RunRoot: filepath.Join(dir, "runs")}, suture.NewSimple("workflow-definitions-project-isolation"), nil, store)
+	workspaceID := coreworkspace.WorkspaceID("4ad5e6ac-9b1c-46fc-971c-ad17abdc7d73")
+	left := coreworkspace.Context{WorkspaceID: workspaceID, ProjectID: "a154fa55-d68f-44f9-9497-c3111640a18f"}
+	right := coreworkspace.Context{WorkspaceID: workspaceID, ProjectID: "111274c4-30e2-4f0a-81c8-967c6193029c"}
+	shared := coreworkspace.Context{WorkspaceID: workspaceID}
+	spec := coreworkflow.WorkflowSpec{Version: "1", Name: "deploy", Nodes: []coreworkflow.NodeSpec{{ID: "ok", Kind: coreworkflow.NodeKindNoop}}}
+	leftDefinition, err := manager.CreateWorkflowDefinitionInWorkspace(context.Background(), left, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rightDefinition, err := manager.CreateWorkflowDefinitionInWorkspace(context.Background(), right, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedDefinition, err := manager.CreateWorkflowDefinitionInWorkspace(context.Background(), shared, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leftDefinition.ProjectID != string(left.ProjectID) || rightDefinition.ProjectID != string(right.ProjectID) || sharedDefinition.ProjectID != "" {
+		t.Fatalf("unexpected definition owners: %#v %#v %#v", leftDefinition, rightDefinition, sharedDefinition)
+	}
+	for _, scope := range []coreworkspace.Context{left, right, shared} {
+		definitions, err := manager.ListWorkflowDefinitionsInWorkspace(context.Background(), scope)
+		if err != nil || len(definitions) != 1 || definitions[0].Name != spec.Name {
+			t.Fatalf("unexpected definitions in %s/%s: %#v, %v", scope.WorkspaceID, scope.ProjectID, definitions, err)
+		}
+	}
+	if _, err := manager.GetWorkflowDefinitionInWorkspace(context.Background(), left, rightDefinition.ID); !os.IsNotExist(err) {
+		t.Fatalf("expected definition in another project to be hidden, got %v", err)
+	}
+	mirror := filepath.Join(home, ".agentflow", "workspaces", string(workspaceID), "projects", string(left.ProjectID), "workflows", "internal", leftDefinition.ID+".json")
+	if _, err := os.Stat(mirror); err != nil {
+		t.Fatalf("expected project-specific mirror: %v", err)
+	}
+}
 
 func TestWorkflowDefinitionCRUDPersistsInSQLiteAndFilesystem(t *testing.T) {
 	dir := shortTempDir(t)

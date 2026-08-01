@@ -134,9 +134,9 @@ func (r *scriptedWorkflowRows) Next(dest []driver.Value) error {
 func rowsForWorkflowDefinitions(records []WorkflowDefinitionRecord) driver.Rows {
 	values := make([][]driver.Value, 0, len(records))
 	for _, record := range records {
-		values = append(values, []driver.Value{record.ID, record.Name, record.SpecJSON, record.CreatedAt.UTC().Format(time.RFC3339Nano), record.UpdatedAt.UTC().Format(time.RFC3339Nano)})
+		values = append(values, []driver.Value{record.ID, record.Name, record.SpecJSON, record.CreatedAt.UTC().Format(time.RFC3339Nano), record.UpdatedAt.UTC().Format(time.RFC3339Nano), normalizeDefinitionWorkspace(record.WorkspaceID), normalizeDefinitionProject(record.ProjectID)})
 	}
-	return &scriptedWorkflowRows{columns: []string{"id", "name", "spec_json", "created_at", "updated_at"}, values: values}
+	return &scriptedWorkflowRows{columns: []string{"id", "name", "spec_json", "created_at", "updated_at", "workspace_id", "project_id"}, values: values}
 }
 
 func newScriptedWorkflowStore(t *testing.T, script *scriptedWorkflowDB) *SQLiteRunStore {

@@ -14,19 +14,25 @@ import (
 
 type IDGenerator func() string
 
-type Service struct {
-	store coreworkspace.Store
-	newID IDGenerator
+type RemovalGuard interface {
+	CanRemoveWorkspace(context.Context, coreworkspace.Workspace) error
+	CanRemoveProject(context.Context, coreworkspace.Project) error
 }
 
-func NewService(store coreworkspace.Store, newID IDGenerator) (*Service, error) {
+type Service struct {
+	store  coreworkspace.Store
+	newID  IDGenerator
+	guards []RemovalGuard
+}
+
+func NewService(store coreworkspace.Store, newID IDGenerator, guards ...RemovalGuard) (*Service, error) {
 	if store == nil {
 		return nil, fmt.Errorf("workspace store is required")
 	}
 	if newID == nil {
 		newID = uuid.NewString
 	}
-	return &Service{store: store, newID: newID}, nil
+	return &Service{store: store, newID: newID, guards: append([]RemovalGuard(nil), guards...)}, nil
 }
 
 func (s *Service) List(ctx context.Context) ([]coreworkspace.Workspace, error) {
@@ -85,6 +91,13 @@ func (s *Service) Remove(ctx context.Context, selector string) error {
 	if len(projects) != 0 {
 		return fmt.Errorf("workspace %q contains projects", value.Name)
 	}
+	for _, guard := range s.guards {
+		if guard != nil {
+			if err := guard.CanRemoveWorkspace(ctx, value); err != nil {
+				return err
+			}
+		}
+	}
 	return s.store.DeleteWorkspace(ctx, value.ID)
 }
 
@@ -132,7 +145,7 @@ func (s *Service) AddProject(ctx context.Context, workspaceSelector, name, path 
 		return coreworkspace.Project{}, fmt.Errorf("project path is required")
 	}
 	for _, project := range projects {
-		if project.Name == name {
+		if strings.EqualFold(project.Name, name) {
 			return coreworkspace.Project{}, fmt.Errorf("project %q already exists", name)
 		}
 	}
@@ -165,18 +178,20 @@ func (s *Service) RemoveProject(ctx context.Context, workspaceSelector, selector
 	if err != nil {
 		return err
 	}
-	filtered := projects[:0]
-	removed := false
-	for _, project := range projects {
-		if string(project.ID) == selector || project.Name == selector {
-			removed = true
-			continue
+	index, err := projectIndex(projects, selector)
+	if err != nil {
+		return err
+	}
+	for _, guard := range s.guards {
+		if guard != nil {
+			if err := guard.CanRemoveProject(ctx, projects[index]); err != nil {
+				return err
+			}
 		}
-		filtered = append(filtered, project)
 	}
-	if !removed {
-		return fmt.Errorf("project %q not found", selector)
-	}
+	filtered := make([]coreworkspace.Project, 0, len(projects)-1)
+	filtered = append(filtered, projects[:index]...)
+	filtered = append(filtered, projects[index+1:]...)
 	return s.store.SaveProjects(ctx, value.ID, filtered)
 }
 
@@ -185,13 +200,39 @@ func (s *Service) ResolveProject(ctx context.Context, workspaceSelector, selecto
 	if err != nil {
 		return coreworkspace.Project{}, err
 	}
+	index, err := projectIndex(projects, selector)
+	if err != nil {
+		return coreworkspace.Project{}, err
+	}
+	return projects[index], nil
+}
+
+func projectIndex(projects []coreworkspace.Project, selector string) (int, error) {
 	selector = strings.TrimSpace(selector)
-	for _, project := range projects {
-		if string(project.ID) == selector || project.Name == selector {
-			return project, nil
+	for index, project := range projects {
+		if string(project.ID) == selector {
+			return index, nil
 		}
 	}
-	return coreworkspace.Project{}, fmt.Errorf("project %q not found", selector)
+	for index, project := range projects {
+		if project.Name == selector {
+			return index, nil
+		}
+	}
+	index := -1
+	for candidate, project := range projects {
+		if !strings.EqualFold(project.Name, selector) {
+			continue
+		}
+		if index >= 0 {
+			return -1, fmt.Errorf("project %q is ambiguous; use its ID", selector)
+		}
+		index = candidate
+	}
+	if index < 0 {
+		return -1, fmt.Errorf("project %q not found", selector)
+	}
+	return index, nil
 }
 
 func (s *Service) ResolveContext(ctx context.Context, workspaceSelector, projectSelector string) (coreworkspace.Context, error) {

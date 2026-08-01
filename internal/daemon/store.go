@@ -86,9 +86,10 @@ CREATE TABLE IF NOT EXISTS workflow_definitions (
 	name TEXT NOT NULL,
 	spec_json TEXT NOT NULL,
 	created_at TEXT NOT NULL,
-	updated_at TEXT NOT NULL
+	updated_at TEXT NOT NULL,
+	workspace_id TEXT NOT NULL DEFAULT 'default',
+	project_id TEXT NOT NULL DEFAULT ''
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_definitions_name ON workflow_definitions(name);
 CREATE INDEX IF NOT EXISTS idx_workflow_definitions_updated_at ON workflow_definitions(updated_at DESC);
 `)
 	if err != nil {
@@ -128,6 +129,30 @@ CREATE INDEX IF NOT EXISTS idx_workflow_definitions_updated_at ON workflow_defin
 				return err
 			}
 		}
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE workflow_definitions ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'`); err != nil && !isDuplicateColumnError(err) {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE workflow_definitions ADD COLUMN project_id TEXT NOT NULL DEFAULT ''`); err != nil && !isDuplicateColumnError(err) {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE workflow_definitions SET workspace_id = 'default' WHERE workspace_id IS NULL OR TRIM(workspace_id) = ''`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE workflow_definitions SET project_id = '' WHERE project_id IS NULL`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_workflow_definitions_name`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_workflow_definitions_workspace_name`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_definitions_workspace_project_name ON workflow_definitions(workspace_id, project_id, name)`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_workflow_definitions_scope_updated ON workflow_definitions(workspace_id, project_id, updated_at DESC)`); err != nil {
+		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_workflow_runs_workspace_started ON workflow_runs(workspace_id, started_at DESC)`); err != nil {
 		return err

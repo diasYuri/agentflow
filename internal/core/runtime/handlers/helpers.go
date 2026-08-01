@@ -128,6 +128,13 @@ func mergeVars(spec *coreworkflow.WorkflowSpec, overrides map[string]any) {
 	}
 }
 
+func (e *Executor) saveScopedArtifact(ctx context.Context, state *ExecutionState, artifact corerun.Artifact, data []byte) error {
+	artifact.RunID = state.runID
+	artifact.WorkspaceID = string(state.workspace.WorkspaceID)
+	artifact.ProjectID = string(state.workspace.ProjectID)
+	return e.svc.Runs.SaveArtifact(ctx, state.runID, artifact, data)
+}
+
 func loadSecrets(spec coreworkflow.WorkflowSpec) (map[string]any, error) {
 	secrets := map[string]any{}
 	for name, secret := range spec.Secrets {

@@ -38,3 +38,16 @@ func TestContextDefaultsToLegacyWorkspace(t *testing.T) {
 		t.Fatalf("unexpected context: %#v", got)
 	}
 }
+
+func TestContextValidateRejectsInvalidWorkspaceID(t *testing.T) {
+	err := (Context{WorkspaceID: "team"}).Validate()
+	if err == nil || err.Error() != `workspace id "team" must be a UUID` {
+		t.Fatalf("expected invalid workspace error, got %v", err)
+	}
+}
+
+func TestContextValidateAcceptsLegacyDefault(t *testing.T) {
+	if err := (Context{}).Validate(); err != nil {
+		t.Fatalf("expected default workspace to be valid: %v", err)
+	}
+}

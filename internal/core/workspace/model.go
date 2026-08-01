@@ -129,3 +129,22 @@ func (c Context) Normalize() Context {
 	}
 	return c
 }
+
+// Validate checks the identity snapshot carried across an application
+// boundary. Callers that support legacy requests should Normalize first; new
+// boundaries should reject malformed identities before they perform I/O.
+func (c Context) Validate() error {
+	c = c.Normalize()
+	if _, err := NormalizeWorkspace(Workspace{ID: c.WorkspaceID, Name: "workspace"}); err != nil {
+		return err
+	}
+	if c.ProjectID != "" {
+		if _, err := uuid.Parse(string(c.ProjectID)); err != nil && !isLegacyProjectID(c.ProjectID) {
+			return fmt.Errorf("project id %q must be a UUID", c.ProjectID)
+		}
+	}
+	if strings.ContainsAny(c.ProjectName, `/\\`) {
+		return fmt.Errorf("project name %q cannot contain path separators", c.ProjectName)
+	}
+	return nil
+}

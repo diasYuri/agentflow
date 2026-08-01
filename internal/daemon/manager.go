@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -179,6 +180,19 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 	if strings.TrimSpace(effectiveReq.WorkspaceID) == "" {
 		effectiveReq.WorkspaceID = string(coreworkspace.DefaultWorkspaceID)
 	}
+	scope := coreworkspace.Context{
+		WorkspaceID: coreworkspace.WorkspaceID(effectiveReq.WorkspaceID),
+		ProjectID:   coreworkspace.ProjectID(effectiveReq.ProjectID),
+		ProjectName: effectiveReq.ProjectName,
+	}.Normalize()
+	if err := scope.Validate(); err != nil {
+		return WorkflowRun{}, fmt.Errorf("invalid workspace context: %w", err)
+	}
+	if ref, err := m.resolveWorkflowRef(context.Background(), scope, effectiveReq.WorkflowRef); err != nil {
+		return WorkflowRun{}, err
+	} else {
+		effectiveReq.WorkflowRef = ref
+	}
 	runRoot := firstNonEmpty(req.RunRoot, req.OutputDir)
 	if runRoot == "" {
 		runRoot = m.cfg.RunRoot
@@ -215,7 +229,7 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 		Source:      source,
 		Request:     &storedReq,
 	}
-	providers := m.providersUsedByWorkflow(context.Background(), req.WorkflowRef)
+	providers := m.providersUsedByWorkflow(context.Background(), effectiveReq.WorkflowRef)
 	unhealthy := m.unhealthyProviders(providers)
 	if !req.AllowUnhealthyProvider && len(unhealthy) > 0 {
 		run.Status = corerun.RunPaused
@@ -237,6 +251,20 @@ func (m *Manager) StartWorkflow(req RunWorkflowRequest) (WorkflowRun, error) {
 	m.persist(run)
 	m.promoteQueue()
 	return run, nil
+}
+
+func (m *Manager) resolveWorkflowRef(ctx context.Context, scope coreworkspace.Context, ref string) (string, error) {
+	if m.workflowDefs == nil || isWorkflowPathRef(ref) {
+		return ref, nil
+	}
+	_, path, err := m.workflowDefs.LoadInWorkspace(ctx, scope, ref)
+	if err == nil {
+		return path, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return ref, nil
+	}
+	return "", err
 }
 
 func (m *Manager) newRunIDLocked(workflowRef string, now time.Time) string {

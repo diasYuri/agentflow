@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	yamlrepo "github.com/diasYuri/agentflow/internal/adapters/yaml"
+	resourceapp "github.com/diasYuri/agentflow/internal/app/resource"
 	"github.com/diasYuri/agentflow/internal/bootstrap"
 	runworkflow "github.com/diasYuri/agentflow/internal/core/runtime"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
@@ -65,7 +66,11 @@ func resolveWorkspaceContext(ctx context.Context, opts *options) (coreworkspace.
 	if err != nil {
 		return coreworkspace.Context{}, err
 	}
-	return service.ResolveContext(ctx, opts.workspace, opts.project)
+	resolver, err := resourceapp.NewResolver(service)
+	if err != nil {
+		return coreworkspace.Context{}, err
+	}
+	return resolver.ResolveContext(ctx, opts.workspace, opts.project)
 }
 
 func assertRunWorkspace(ctx context.Context, opts *options, runID string) (daemon.WorkflowRun, error) {

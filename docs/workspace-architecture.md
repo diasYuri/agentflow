@@ -49,11 +49,12 @@ Legacy data is not moved:
   workspaces/<workspace-id>/
     projects.json
     runs/
+    workflows/internal/
 ```
 
 `projects.json` remains the project registry for `default`. New workspace project registries and run directories are namespaced below `workspaces/<workspace-id>`.
 
-The daemon keeps one SQLite database. Run rows and Web session rows carry `workspace_id` and `project_id`; legacy rows are backfilled logically by the SQLite default `workspace_id = "default"`. Workspace-aware indexes keep the main access paths scoped.
+The daemon keeps one SQLite database. Run rows, workflow definitions and Web session rows carry `workspace_id` and `project_id` where applicable; legacy definition rows are backfilled idempotently to `default`. Workspace-aware indexes keep the main access paths scoped. Definition names are unique inside a workspace, and their generated JSON mirrors are written below that workspace's `workflows/internal/` directory.
 
 Schedules remain in the compatible global JSON file, but every normalized entry carries its workspace and optional project identity. The dispatcher restores `--workspace` and `--project` when it launches a run.
 

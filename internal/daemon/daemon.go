@@ -11,6 +11,7 @@ import (
 
 	"github.com/thejerf/suture/v4"
 
+	resourceapp "github.com/diasYuri/agentflow/internal/app/resource"
 	"github.com/diasYuri/agentflow/internal/bootstrap"
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
 )
@@ -76,6 +77,15 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	breaker.Start(ctx)
 	manager.SetCircuitBreaker(breaker)
 	server := NewServer(cfg, manager, startedAt, stop, logger, health)
+	workspaces, err := bootstrap.NewWorkspaceService(filepath.Dir(cfg.DBPath))
+	if err != nil {
+		return fmt.Errorf("configure workspace resolver: %w", err)
+	}
+	resolver, err := resourceapp.NewResolver(workspaces)
+	if err != nil {
+		return fmt.Errorf("configure resource resolver: %w", err)
+	}
+	server.SetWorkflowDefinitionScopeResolver(resolver)
 
 	root := suture.New("agentflowd", suture.Spec{
 		EventHook: func(event suture.Event) {

@@ -76,7 +76,7 @@
 
 ## Remaining risks and intentional limits
 
-- Workflow-definition rows are still global in the daemon SQLite store. The Web cache carries workspace identity, but definition CRUD needs a follow-up schema/API migration before identical definition names can coexist.
+- Workflow-definition rows are scoped in the daemon SQLite store. The definition service, HTTP API and daemon client accept a workspace context, definition names are unique per workspace, and cross-workspace lookup returns not found.
 - The daemon uses one SQLite file and stores workspace columns, but callers that omit an explicit workspace retain legacy ID-based run-control behavior. Explicit `--workspace` controls are checked.
 - Runtime handlers still contain filesystem/environment operations. Moving secret, artifact, extension and working-directory behavior behind ports remains a separate refactor because it changes the executor service contract.
 - Goal specs and heal markers still use their existing filesystem implementation; they now use workspace-specific roots and identities, but have not yet moved behind repositories.

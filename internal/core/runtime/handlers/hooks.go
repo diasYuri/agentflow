@@ -106,7 +106,7 @@ func (e *Executor) runHook(ctx context.Context, state *ExecutionState, hook core
 		MediaType:    "application/json",
 		Kind:         corerun.ArtifactKindResult,
 	}
-	if err := e.svc.Runs.SaveArtifact(ctx, state.runID, art, resultJSON); err == nil {
+	if err := e.saveScopedArtifact(ctx, state, art, resultJSON); err == nil {
 		state.recordArtifact(1)
 		_ = e.emitState(ctx, state, corerun.Event{Type: "artifact.created", Data: map[string]any{"id": art.ID, "name": art.Name, "kind": art.Kind, "size_bytes": art.SizeBytes}})
 	}
@@ -159,7 +159,7 @@ func (e *Executor) saveHookArtifact(ctx context.Context, state *ExecutionState, 
 		MediaType:    "text/plain",
 		Kind:         corerun.ArtifactKindCustom,
 	}
-	if err := e.svc.Runs.SaveArtifact(ctx, state.runID, art, []byte(masked)); err != nil {
+	if err := e.saveScopedArtifact(ctx, state, art, []byte(masked)); err != nil {
 		return err
 	}
 	state.recordArtifact(1)

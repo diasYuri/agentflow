@@ -14,6 +14,7 @@ import (
 	"time"
 
 	coreworkflow "github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type Client struct {
@@ -84,31 +85,70 @@ func (c *Client) ListWorkflows(ctx context.Context) (ListWorkflowsResponse, erro
 }
 
 func (c *Client) ListWorkflowDefinitions(ctx context.Context) (WorkflowDefinitionsResponse, error) {
+	return c.ListWorkflowDefinitionsInWorkspace(ctx, coreworkspace.Context{})
+}
+
+func (c *Client) ListWorkflowDefinitionsInWorkspace(ctx context.Context, scope coreworkspace.Context) (WorkflowDefinitionsResponse, error) {
 	var out WorkflowDefinitionsResponse
-	err := c.do(ctx, http.MethodGet, "/v1/workflow-definitions", nil, &out)
+	err := c.do(ctx, http.MethodGet, workflowDefinitionsPath(scope, ""), nil, &out)
 	return out, err
 }
 
 func (c *Client) CreateWorkflowDefinition(ctx context.Context, spec coreworkflow.WorkflowSpec) (WorkflowDefinitionResponse, error) {
+	return c.CreateWorkflowDefinitionInWorkspace(ctx, coreworkspace.Context{}, spec)
+}
+
+func (c *Client) CreateWorkflowDefinitionInWorkspace(ctx context.Context, scope coreworkspace.Context, spec coreworkflow.WorkflowSpec) (WorkflowDefinitionResponse, error) {
 	var out WorkflowDefinitionResponse
-	err := c.do(ctx, http.MethodPost, "/v1/workflow-definitions", spec, &out)
+	err := c.do(ctx, http.MethodPost, workflowDefinitionsPath(scope, ""), spec, &out)
 	return out, err
 }
 
 func (c *Client) WorkflowDefinition(ctx context.Context, id string) (WorkflowDefinitionResponse, error) {
+	return c.WorkflowDefinitionInWorkspace(ctx, coreworkspace.Context{}, id)
+}
+
+func (c *Client) WorkflowDefinitionInWorkspace(ctx context.Context, scope coreworkspace.Context, id string) (WorkflowDefinitionResponse, error) {
 	var out WorkflowDefinitionResponse
-	err := c.do(ctx, http.MethodGet, "/v1/workflow-definitions/"+url.PathEscape(id), nil, &out)
+	err := c.do(ctx, http.MethodGet, workflowDefinitionsPath(scope, id), nil, &out)
 	return out, err
 }
 
 func (c *Client) UpdateWorkflowDefinition(ctx context.Context, id string, spec coreworkflow.WorkflowSpec) (WorkflowDefinitionResponse, error) {
+	return c.UpdateWorkflowDefinitionInWorkspace(ctx, coreworkspace.Context{}, id, spec)
+}
+
+func (c *Client) UpdateWorkflowDefinitionInWorkspace(ctx context.Context, scope coreworkspace.Context, id string, spec coreworkflow.WorkflowSpec) (WorkflowDefinitionResponse, error) {
 	var out WorkflowDefinitionResponse
-	err := c.do(ctx, http.MethodPut, "/v1/workflow-definitions/"+url.PathEscape(id), spec, &out)
+	err := c.do(ctx, http.MethodPut, workflowDefinitionsPath(scope, id), spec, &out)
 	return out, err
 }
 
 func (c *Client) DeleteWorkflowDefinition(ctx context.Context, id string) error {
-	return c.do(ctx, http.MethodDelete, "/v1/workflow-definitions/"+url.PathEscape(id), nil, nil)
+	return c.DeleteWorkflowDefinitionInWorkspace(ctx, coreworkspace.Context{}, id)
+}
+
+func (c *Client) DeleteWorkflowDefinitionInWorkspace(ctx context.Context, scope coreworkspace.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, workflowDefinitionsPath(scope, id), nil, nil)
+}
+
+func workflowDefinitionsPath(scope coreworkspace.Context, id string) string {
+	scope = scope.Normalize()
+	path := "/v1/workflow-definitions"
+	if id != "" {
+		path += "/" + url.PathEscape(id)
+	}
+	query := url.Values{}
+	if scope.WorkspaceID != coreworkspace.DefaultWorkspaceID {
+		query.Set("workspace_id", string(scope.WorkspaceID))
+	}
+	if scope.ProjectID != "" {
+		query.Set("project_id", string(scope.ProjectID))
+	}
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	return path
 }
 
 func (c *Client) WorkflowStatus(ctx context.Context, runID string) (RunWorkflowResponse, error) {

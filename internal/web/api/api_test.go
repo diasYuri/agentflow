@@ -17,6 +17,7 @@ import (
 	"github.com/diasYuri/agentflow/internal/agentchannel/persistence"
 	corerun "github.com/diasYuri/agentflow/internal/core/run"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 	"github.com/diasYuri/agentflow/internal/daemon"
 	"github.com/diasYuri/agentflow/internal/web/api"
 )
@@ -129,20 +130,32 @@ func TestWorkflowDefinitionProxyCreatesFromYAML(t *testing.T) {
 	svc, mux, _ := newTestService(t)
 	client := &fakeWorkflowDefinitions{}
 	svc.WorkflowDefinitions = client
+	workspaceID := "4ad5e6ac-9b1c-46fc-971c-ad17abdc7d73"
 
-	rec := doReq(t, mux, http.MethodPost, "/api/v1/workflow-definitions", map[string]any{
-		"yaml": "name: demo-workflow\nnodes:\n  - id: start\n    kind: agent\n",
-	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/workflow-definitions", strings.NewReader(`{"yaml":"name: demo-workflow\nnodes:\n  - id: start\n    kind: agent\n"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-AgentFlow-Workspace", workspaceID)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	if client.created.Name != "demo-workflow" || len(client.created.Nodes) != 1 {
 		t.Fatalf("unexpected spec: %+v", client.created)
 	}
+	if client.scope.WorkspaceID != coreworkspace.WorkspaceID(workspaceID) {
+		t.Fatalf("create scope=%+v, want workspace %q", client.scope, workspaceID)
+	}
 
-	rec = doReq(t, mux, http.MethodGet, "/api/v1/workflow-definitions", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/workflow-definitions?project_id=a154fa55-d68f-44f9-9497-c3111640a18f", nil)
+	req.Header.Set("X-AgentFlow-Workspace", workspaceID)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if client.scope.WorkspaceID != coreworkspace.WorkspaceID(workspaceID) || client.scope.ProjectID != "a154fa55-d68f-44f9-9497-c3111640a18f" {
+		t.Fatalf("list scope=%+v", client.scope)
 	}
 }
 
@@ -393,15 +406,26 @@ func (s staticFolderPicker) PickFolder(*http.Request) (string, error) {
 
 type fakeWorkflowDefinitions struct {
 	created workflow.WorkflowSpec
+	scope   coreworkspace.Context
 }
 
-func (f *fakeWorkflowDefinitions) ListWorkflowDefinitions(context.Context) (daemon.WorkflowDefinitionsResponse, error) {
+func (f *fakeWorkflowDefinitions) ListWorkflowDefinitions(ctx context.Context) (daemon.WorkflowDefinitionsResponse, error) {
+	return f.ListWorkflowDefinitionsInWorkspace(ctx, coreworkspace.Context{})
+}
+
+func (f *fakeWorkflowDefinitions) ListWorkflowDefinitionsInWorkspace(_ context.Context, scope coreworkspace.Context) (daemon.WorkflowDefinitionsResponse, error) {
+	f.scope = scope
 	return daemon.WorkflowDefinitionsResponse{Definitions: []daemon.WorkflowDefinitionSummary{
 		{ID: "wf-1", Name: "demo-workflow", Version: "1"},
 	}}, nil
 }
 
-func (f *fakeWorkflowDefinitions) CreateWorkflowDefinition(_ context.Context, spec workflow.WorkflowSpec) (daemon.WorkflowDefinitionResponse, error) {
+func (f *fakeWorkflowDefinitions) CreateWorkflowDefinition(ctx context.Context, spec workflow.WorkflowSpec) (daemon.WorkflowDefinitionResponse, error) {
+	return f.CreateWorkflowDefinitionInWorkspace(ctx, coreworkspace.Context{}, spec)
+}
+
+func (f *fakeWorkflowDefinitions) CreateWorkflowDefinitionInWorkspace(_ context.Context, scope coreworkspace.Context, spec workflow.WorkflowSpec) (daemon.WorkflowDefinitionResponse, error) {
+	f.scope = scope
 	f.created = spec
 	return daemon.WorkflowDefinitionResponse{
 		WorkflowDefinition: daemon.WorkflowDefinition{
@@ -412,15 +436,30 @@ func (f *fakeWorkflowDefinitions) CreateWorkflowDefinition(_ context.Context, sp
 	}, nil
 }
 
-func (f *fakeWorkflowDefinitions) WorkflowDefinition(context.Context, string) (daemon.WorkflowDefinitionResponse, error) {
+func (f *fakeWorkflowDefinitions) WorkflowDefinition(ctx context.Context, id string) (daemon.WorkflowDefinitionResponse, error) {
+	return f.WorkflowDefinitionInWorkspace(ctx, coreworkspace.Context{}, id)
+}
+
+func (f *fakeWorkflowDefinitions) WorkflowDefinitionInWorkspace(_ context.Context, scope coreworkspace.Context, _ string) (daemon.WorkflowDefinitionResponse, error) {
+	f.scope = scope
 	return daemon.WorkflowDefinitionResponse{}, nil
 }
 
-func (f *fakeWorkflowDefinitions) UpdateWorkflowDefinition(_ context.Context, _ string, spec workflow.WorkflowSpec) (daemon.WorkflowDefinitionResponse, error) {
+func (f *fakeWorkflowDefinitions) UpdateWorkflowDefinition(ctx context.Context, id string, spec workflow.WorkflowSpec) (daemon.WorkflowDefinitionResponse, error) {
+	return f.UpdateWorkflowDefinitionInWorkspace(ctx, coreworkspace.Context{}, id, spec)
+}
+
+func (f *fakeWorkflowDefinitions) UpdateWorkflowDefinitionInWorkspace(_ context.Context, scope coreworkspace.Context, _ string, spec workflow.WorkflowSpec) (daemon.WorkflowDefinitionResponse, error) {
+	f.scope = scope
 	return daemon.WorkflowDefinitionResponse{WorkflowDefinition: daemon.WorkflowDefinition{ID: "wf-1", Name: spec.Name, Spec: spec}}, nil
 }
 
-func (f *fakeWorkflowDefinitions) DeleteWorkflowDefinition(context.Context, string) error {
+func (f *fakeWorkflowDefinitions) DeleteWorkflowDefinition(ctx context.Context, id string) error {
+	return f.DeleteWorkflowDefinitionInWorkspace(ctx, coreworkspace.Context{}, id)
+}
+
+func (f *fakeWorkflowDefinitions) DeleteWorkflowDefinitionInWorkspace(_ context.Context, scope coreworkspace.Context, _ string) error {
+	f.scope = scope
 	return nil
 }
 
