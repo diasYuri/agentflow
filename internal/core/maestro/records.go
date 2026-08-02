@@ -134,6 +134,7 @@ type Evidence struct {
 
 type Evaluation struct {
 	ID          string                `json:"id"`
+	TraceID     string                `json:"trace_id,omitempty"`
 	Scope       coreworkspace.Context `json:"scope"`
 	Actor       Actor                 `json:"actor"`
 	ObjectiveID string                `json:"objective_id"`
@@ -143,13 +144,19 @@ type Evaluation struct {
 	Evidence    []Evidence            `json:"evidence"`
 	Status      EvaluationStatus      `json:"status"`
 	Summary     string                `json:"summary,omitempty"`
+	Rubric      string                `json:"rubric,omitempty"`
+	Score       float64               `json:"score,omitempty"`
+	Confidence  float64               `json:"confidence,omitempty"`
 	CreatedAt   time.Time             `json:"created_at"`
 	Version     int64                 `json:"version"`
 }
 
 func (e Evaluation) Validate() error {
-	if strings.TrimSpace(e.ID) == "" || strings.TrimSpace(e.ObjectiveID) == "" || strings.TrimSpace(e.OutputRef) == "" {
-		return fmt.Errorf("evaluation id, objective id, and output reference are required")
+	if strings.TrimSpace(e.ID) == "" || strings.TrimSpace(e.OutputRef) == "" {
+		return fmt.Errorf("evaluation id and output reference are required")
+	}
+	if strings.TrimSpace(e.ObjectiveID) == "" && strings.TrimSpace(e.TraceID) == "" {
+		return fmt.Errorf("evaluation objective id or trace id is required")
 	}
 	if err := e.Scope.Normalize().Validate(); err != nil {
 		return fmt.Errorf("invalid evaluation scope: %w", err)
@@ -167,6 +174,9 @@ func (e Evaluation) Validate() error {
 	}
 	if e.Version <= 0 {
 		return fmt.Errorf("evaluation version must be positive")
+	}
+	if e.Score < 0 || e.Score > 1 || e.Confidence < 0 || e.Confidence > 1 {
+		return fmt.Errorf("evaluation score and confidence must be between zero and one")
 	}
 	return nil
 }

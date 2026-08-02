@@ -19,8 +19,21 @@ type Service struct {
 	planner    ports.MaestroPlanner
 	policy     ports.MaestroPolicy
 	evaluator  ports.MaestroEvaluator
+	telemetry  *ObservabilityService
+	routing    coremaestro.RoutingPolicy
 	newID      IDGenerator
 	now        Clock
+}
+
+func (s *Service) SetRouting(telemetry *ObservabilityService, policy coremaestro.RoutingPolicy) error {
+	if telemetry == nil {
+		return fmt.Errorf("maestro routing telemetry is required")
+	}
+	if err := policy.Validate(); err != nil {
+		return err
+	}
+	s.telemetry, s.routing = telemetry, policy
+	return nil
 }
 
 func NewService(repository ports.MaestroRepository, planner ports.MaestroPlanner, policy ports.MaestroPolicy, evaluator ports.MaestroEvaluator, newID IDGenerator, now Clock) (*Service, error) {

@@ -84,6 +84,33 @@ CREATE INDEX IF NOT EXISTS idx_maestro_events_scope_cursor ON maestro_events(wor
 CREATE TABLE IF NOT EXISTS maestro_outbox_consumers (
  consumer TEXT PRIMARY KEY, cursor INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS maestro_traces (
+ id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', task_class TEXT NOT NULL,
+ provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', occurred_at TEXT NOT NULL, value_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_maestro_traces_scorecard ON maestro_traces(workspace_id, project_id, task_class, provider, model, occurred_at);
+CREATE TABLE IF NOT EXISTS maestro_routing_decisions (
+ id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', task_class TEXT NOT NULL,
+ created_at TEXT NOT NULL, value_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_maestro_routing_decisions_scope ON maestro_routing_decisions(workspace_id, project_id, task_class, created_at);
+CREATE TABLE IF NOT EXISTS maestro_trace_evaluations (
+ id TEXT PRIMARY KEY, trace_id TEXT NOT NULL, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, value_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_maestro_trace_evaluations_trace ON maestro_trace_evaluations(workspace_id, project_id, trace_id, created_at);
+CREATE TABLE IF NOT EXISTS maestro_evaluation_datasets (
+ id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', value_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS maestro_replays (
+ id TEXT PRIMARY KEY, dataset_id TEXT NOT NULL, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', value_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS maestro_harness_change_proposals (
+ id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL, value_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS maestro_scorecards (
+ workspace_id TEXT NOT NULL, project_id TEXT NOT NULL DEFAULT '', task_class TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', value_json TEXT NOT NULL,
+ PRIMARY KEY (workspace_id, project_id, task_class, provider, model)
+);
 `)
 	return err
 }

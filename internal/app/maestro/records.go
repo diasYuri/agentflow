@@ -20,6 +20,7 @@ type AssignInput struct {
 	Capabilities  []string
 	Capacity      int
 	Requirements  []string
+	TaskClass     string
 	CorrelationID string
 }
 
@@ -44,6 +45,24 @@ func (s *Service) Assign(ctx context.Context, input AssignInput) (coremaestro.Ag
 	}
 	if task.Status != coremaestro.TaskReady || !dependenciesComplete(plan, task) {
 		return coremaestro.AgentAssignment{}, coremaestro.ErrInvalidTransition
+	}
+	if strings.TrimSpace(input.Provider) == "" {
+		if s.telemetry == nil {
+			return coremaestro.AgentAssignment{}, fmt.Errorf("assignment provider is required when routing is not configured")
+		}
+		class := strings.TrimSpace(input.TaskClass)
+		if class == "" {
+			class = "general"
+		}
+		decision, err := s.telemetry.Route(ctx, coremaestro.RoutingDecision{Scope: objective.Scope, Actor: input.Actor, ObjectiveID: objective.ID, TaskID: task.ID, TaskClass: class, CorrelationID: s.correlationID(input.CorrelationID)}, s.routing)
+		if err != nil {
+			return coremaestro.AgentAssignment{}, fmt.Errorf("route assignment: %w", err)
+		}
+		if decision.Applied {
+			input.Provider, input.Model = decision.Selected.Provider, decision.Selected.Model
+		} else {
+			input.Provider, input.Model = s.routing.Fallback.Provider, s.routing.Fallback.Model
+		}
 	}
 	assignment := coremaestro.AgentAssignment{
 		ID: s.newID(), Scope: objective.Scope, Actor: input.Actor, ObjectiveID: objective.ID, PlanID: plan.ID, TaskID: input.TaskID,

@@ -19,9 +19,12 @@ type SessionService struct {
 	history    ports.ContextHistory
 	knowledge  ports.ContextKnowledge
 	provider   ports.ProviderTurnAdapter
+	telemetry  *ObservabilityService
 	newID      IDGenerator
 	now        Clock
 }
+
+func (s *SessionService) SetObservability(value *ObservabilityService) { s.telemetry = value }
 
 func NewSessionService(objectives ports.MaestroRepository, sessions ports.HarnessSessionRepository, history ports.ContextHistory, knowledge ports.ContextKnowledge, provider ports.ProviderTurnAdapter, newID IDGenerator, now Clock) (*SessionService, error) {
 	if objectives == nil || sessions == nil {
@@ -141,6 +144,7 @@ type RunTurnInput struct {
 	Input          string
 	InputReference string
 	BudgetTokens   int
+	TaskClass      string
 	CorrelationID  string
 }
 
@@ -198,10 +202,10 @@ func (s *SessionService) RunTurn(ctx context.Context, input RunTurnInput) (TurnR
 	}
 	result, rotated, runErr := s.runProvider(ctx, request, found)
 	if runErr != nil {
-		return TurnResult{}, s.failTurn(ctx, turn, input.CorrelationID, runErr)
+		return TurnResult{}, s.failTurn(ctx, turn, session.ObjectiveID, input.TaskClass, input.CorrelationID, runErr)
 	}
 	if strings.TrimSpace(result.NativeSessionID) == "" {
-		return TurnResult{}, s.failTurn(ctx, turn, input.CorrelationID, fmt.Errorf("provider returned no native session reference"))
+		return TurnResult{}, s.failTurn(ctx, turn, session.ObjectiveID, input.TaskClass, input.CorrelationID, fmt.Errorf("provider returned no native session reference"))
 	}
 	session = bindProviderSession(session, turn.Provider, turn.Model, result.NativeSessionID, s.now().UTC())
 	if err := s.sessions.UpdateHarnessSession(ctx, session, session.Version-1, []coremaestro.EventEnvelope{s.sessionEvent(session, "session.provider_bound", input.CorrelationID)}); err != nil {
@@ -211,6 +215,7 @@ func (s *SessionService) RunTurn(ctx context.Context, input RunTurnInput) (TurnR
 	if err := s.sessions.UpdateHarnessTurn(ctx, turn, turn.Version-1, []coremaestro.EventEnvelope{s.turnEvent(turn, "turn.completed", input.CorrelationID)}); err != nil {
 		return TurnResult{}, err
 	}
+	s.recordTurnTrace(ctx, turn, session.ObjectiveID, input.TaskClass, input.CorrelationID, result.Usage, result.CostUSD)
 	return TurnResult{Session: session, Turn: turn, Text: result.Text, Rotated: rotated, Events: result.Events}, nil
 }
 
@@ -261,12 +266,29 @@ func (s *SessionService) runProvider(ctx context.Context, request ports.Provider
 	return result, true, err
 }
 
-func (s *SessionService) failTurn(ctx context.Context, turn coremaestro.HarnessTurn, correlationID string, cause error) error {
+func (s *SessionService) failTurn(ctx context.Context, turn coremaestro.HarnessTurn, objectiveID, taskClass, correlationID string, cause error) error {
 	turn.Status, turn.FailureReason, turn.CompletedAt, turn.Version = coremaestro.HarnessTurnFailed, cause.Error(), s.now().UTC(), turn.Version+1
 	if err := s.sessions.UpdateHarnessTurn(ctx, turn, turn.Version-1, []coremaestro.EventEnvelope{s.turnEvent(turn, "turn.failed", correlationID)}); err != nil {
 		return err
 	}
+	s.recordTurnTrace(ctx, turn, objectiveID, taskClass, correlationID, nil, 0)
 	return cause
+}
+
+func (s *SessionService) recordTurnTrace(ctx context.Context, turn coremaestro.HarnessTurn, objectiveID, taskClass, correlationID string, usage *ports.Usage, costUSD float64) {
+	if s.telemetry == nil {
+		return
+	}
+	value := coremaestro.Trace{ID: s.newID(), Scope: turn.Scope, Actor: turn.Actor, ObjectiveID: objectiveID, SessionID: turn.SessionID, TurnID: turn.ID, TaskClass: nonEmpty(strings.TrimSpace(taskClass), "general"), Provider: turn.Provider, Model: turn.Model, Status: coremaestro.TraceSucceeded, Duration: turn.CompletedAt.Sub(turn.CreatedAt), CorrelationID: s.correlationID(correlationID), OccurredAt: turn.CompletedAt, Version: 1}
+	if turn.Status == coremaestro.HarnessTurnFailed {
+		value.Status, value.IncidentCount = coremaestro.TraceFailed, 1
+	}
+	if usage != nil {
+		value.Usage = coremaestro.Usage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, TotalTokens: usage.TotalTokens, CostUSD: costUSD}
+	}
+	if s.telemetry.RecordTrace(context.WithoutCancel(ctx), value) == nil {
+		_, _ = s.telemetry.EvaluateTrace(context.WithoutCancel(ctx), value, turn.Actor, nil)
+	}
 }
 
 func bindProviderSession(session coremaestro.HarnessSession, provider, model, nativeID string, now time.Time) coremaestro.HarnessSession {

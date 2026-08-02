@@ -39,12 +39,16 @@ func (a *Adapter) RunTurn(ctx context.Context, input ports.ProviderTurnRequest) 
 		session = stored
 	}
 	var events []coremaestro.TurnEvent
+	var eventCostUSD float64
 	result, err := a.provider.RunV2(ctx, agentv2.Request{Provider: input.Provider, Model: input.Model, Prompt: input.Prompt, Metadata: input.Metadata, Session: session}, eventSink(func(_ context.Context, event agentv2.Event) error {
 		occurredAt := event.Time
 		if occurredAt.IsZero() {
 			occurredAt = time.Now().UTC()
 		}
 		events = append(events, coremaestro.TurnEvent{Kind: string(event.Kind), OccurredAt: occurredAt, Retryable: event.Retryable})
+		if cost, ok := metadataCost(event.Metadata); ok {
+			eventCostUSD = cost
+		}
 		return nil
 	}))
 	if err != nil {
@@ -54,7 +58,20 @@ func (a *Adapter) RunTurn(ctx context.Context, input ports.ProviderTurnRequest) 
 		return ports.ProviderTurnResult{}, fmt.Errorf("agentv2 provider returned no session")
 	}
 	a.sessions.Save(*result.Session)
-	return ports.ProviderTurnResult{Text: result.Text, NativeSessionID: result.Session.ID, Events: events}, nil
+	value := ports.ProviderTurnResult{Text: result.Text, NativeSessionID: result.Session.ID, Events: events, Usage: result.Usage}
+	value.CostUSD = eventCostUSD
+	if cost, ok := metadataCost(result.Metadata); ok {
+		value.CostUSD = cost
+	}
+	return value, nil
+}
+
+func metadataCost(metadata map[string]any) (float64, bool) {
+	if metadata == nil {
+		return 0, false
+	}
+	cost, ok := metadata["cost_usd"].(float64)
+	return cost, ok && cost >= 0
 }
 
 type eventSink func(context.Context, agentv2.Event) error

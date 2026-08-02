@@ -48,6 +48,8 @@ type ProviderTurnResult struct {
 	OutputReference string
 	NativeSessionID string
 	Events          []maestro.TurnEvent
+	Usage           *Usage
+	CostUSD         float64
 }
 
 type ProviderTurnAdapter interface {

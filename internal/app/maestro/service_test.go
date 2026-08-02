@@ -10,6 +10,7 @@ import (
 	maestrosqlite "github.com/diasYuri/agentflow/internal/adapters/maestro/sqlite"
 	appmaestro "github.com/diasYuri/agentflow/internal/app/maestro"
 	coremaestro "github.com/diasYuri/agentflow/internal/core/maestro"
+	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 )
 
 type planner struct {
@@ -311,6 +312,76 @@ func TestReplanningRequiresPauseAndPreservesPlanHistory(t *testing.T) {
 	plans, err := service.Plans(ctx, objective.Scope, objective.ID)
 	if err != nil || len(plans) != 2 || plans[0].Status != coremaestro.PlanSuperseded || plans[1].Status != coremaestro.PlanApproved {
 		t.Fatalf("plans = %#v, err = %v", plans, err)
+	}
+}
+
+func TestAssignRoutesWhenProviderIsOmitted(t *testing.T) {
+	ctx := context.Background()
+	store, err := maestrosqlite.Open(ctx, filepath.Join(t.TempDir(), "maestro.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	sequence := 0
+	telemetry, err := appmaestro.NewObservabilityService(store, func() string { sequence++; return "trace-" + string(rune('0'+sequence)) }, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := coremaestro.Actor{ID: "user-1", Kind: coremaestro.ActorUser}
+	for index := 0; index < 20; index++ {
+		if err := telemetry.RecordTrace(ctx, coremaestro.Trace{Scope: coreworkspace.Context{}, Actor: actor, TaskClass: "code", Provider: "codex", Model: "gpt", Status: coremaestro.TraceSucceeded, CorrelationID: "trace-" + string(rune('a'+index)), OccurredAt: now, Version: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := newService(t, store, planner{tasks: []coremaestro.Task{{ID: "task-1", Title: "implement", Status: coremaestro.TaskReady}}}, evaluator{}, now)
+	policy := coremaestro.RoutingPolicy{Mode: coremaestro.RoutingAutomatic, Allowed: []coremaestro.RoutingCandidate{{Provider: "codex", Model: "gpt", Capacity: 1}}, Fallback: coremaestro.RoutingCandidate{Provider: "fake"}, MinimumSamples: 20, MinimumQuality: .8}
+	if err := service.SetRouting(telemetry, policy); err != nil {
+		t.Fatal(err)
+	}
+	objective, err := service.CreateObjective(ctx, appmaestro.CreateObjectiveInput{Actor: actor, Intent: "implement"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.ApproveObjective(ctx, appmaestro.ApproveObjectiveInput{ObjectiveID: objective.ID, Actor: actor}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := service.PlanObjective(ctx, appmaestro.PlanObjectiveInput{ObjectiveID: objective.ID, Actor: actor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignment, err := service.Assign(ctx, appmaestro.AssignInput{Actor: actor, ObjectiveID: objective.ID, PlanID: plan.ID, TaskID: "task-1", TaskClass: "code"})
+	if err != nil || assignment.Provider != "codex" || assignment.Model != "gpt" {
+		t.Fatalf("assignment = %#v, %v", assignment, err)
+	}
+	shadowSequence := 0
+	shadow, err := appmaestro.NewService(store, planner{tasks: []coremaestro.Task{{ID: "task-1", Title: "implement", Status: coremaestro.TaskReady}}}, nil, evaluator{}, func() string { shadowSequence++; return "shadow-" + string(rune('0'+shadowSequence)) }, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	shadowPolicy := policy
+	shadowPolicy.Mode, shadowPolicy.Fallback = coremaestro.RoutingShadow, coremaestro.RoutingCandidate{Provider: "fake", Model: "baseline"}
+	if err := shadow.SetRouting(telemetry, shadowPolicy); err != nil {
+		t.Fatal(err)
+	}
+	shadowObjective, err := shadow.CreateObjective(ctx, appmaestro.CreateObjectiveInput{Actor: actor, Intent: "shadow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = shadow.ApproveObjective(ctx, appmaestro.ApproveObjectiveInput{ObjectiveID: shadowObjective.ID, Actor: actor}); err != nil {
+		t.Fatal(err)
+	}
+	shadowPlan, err := shadow.PlanObjective(ctx, appmaestro.PlanObjectiveInput{ObjectiveID: shadowObjective.ID, Actor: actor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shadowAssignment, err := shadow.Assign(ctx, appmaestro.AssignInput{Actor: actor, ObjectiveID: shadowObjective.ID, PlanID: shadowPlan.ID, TaskID: "task-1", TaskClass: "code"})
+	if err != nil || shadowAssignment.Provider != "fake" || shadowAssignment.Model != "baseline" {
+		t.Fatalf("shadow assignment = %#v, %v", shadowAssignment, err)
+	}
+	decisions, err := store.ListRoutingDecisions(ctx, coreworkspace.Context{}, "code", 10)
+	if err != nil || len(decisions) < 2 || decisions[0].Applied || decisions[0].Selected.Provider != "codex" {
+		t.Fatalf("shadow decisions = %#v, %v", decisions, err)
 	}
 }
 
