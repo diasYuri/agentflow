@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/diasYuri/agentflow/internal/core/toolfabric"
 )
@@ -38,4 +39,20 @@ type ToolInvocationStore interface {
 	AppendToolEvent(context.Context, toolfabric.Event) error
 	GetToolInvocation(context.Context, toolfabric.PolicyContext, string) (toolfabric.Invocation, error)
 	GetToolInvocationForApproval(context.Context, toolfabric.PolicyContext, string) (toolfabric.Invocation, error)
+}
+
+type ToolRecoveryStore interface {
+	CreateToolIncident(context.Context, toolfabric.Incident) error
+	UpdateToolIncident(context.Context, toolfabric.Incident) error
+	AppendToolRecoveryAttempt(context.Context, toolfabric.RecoveryAttempt) error
+	GetToolIncident(context.Context, toolfabric.PolicyContext, string) (toolfabric.Incident, error)
+	ListToolIncidents(context.Context, toolfabric.PolicyContext, int) ([]toolfabric.Incident, error)
+	PruneToolRecovery(context.Context, time.Time) error
+}
+
+type ToolRecoveryApprovalGate interface {
+	RequestToolRecoveryApproval(context.Context, toolfabric.RecoveryApproval) (toolfabric.RecoveryApproval, error)
+	GetToolRecoveryApproval(context.Context, string) (toolfabric.RecoveryApproval, error)
+	ApproveToolRecoveryApproval(context.Context, string, string) (toolfabric.RecoveryApproval, error)
+	ConsumeToolRecoveryApproval(context.Context, string, toolfabric.Incident, toolfabric.RecoveryAction) (toolfabric.RecoveryApproval, error)
 }

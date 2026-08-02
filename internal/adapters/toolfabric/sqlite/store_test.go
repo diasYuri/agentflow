@@ -61,6 +61,61 @@ func TestStorePersistsInvocationApprovalAndGrant(t *testing.T) {
 	}
 }
 
+func TestStorePersistsScopedIncidentAndRecoveryAttempt(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := func() time.Time { return time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC) }
+	store, err := NewStore(context.Background(), db, func() string { return "id" }, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocation := persistedInvocation(now())
+	incident := coretool.Incident{ID: "incident-1", InvocationID: invocation.ID, Context: invocation.Context, PolicyID: invocation.PolicyID, PolicyVersion: invocation.PolicyVersion, Failure: coretool.Failure{Kind: coretool.FailureExecution, Class: coretool.FailureClassTransient, Message: "unavailable"}, Status: coretool.IncidentRecovering, Decision: coretool.RecoveryRetry, CreatedAt: now(), UpdatedAt: now()}
+	if err := store.CreateToolIncident(context.Background(), incident); err != nil {
+		t.Fatal(err)
+	}
+	attempt := coretool.RecoveryAttempt{ID: "attempt-1", IncidentID: incident.ID, InvocationID: invocation.ID, Number: 1, Action: coretool.RecoveryRetry, Failure: &incident.Failure, StartedAt: now(), FinishedAt: now()}
+	if err := store.AppendToolRecoveryAttempt(context.Background(), attempt); err != nil {
+		t.Fatal(err)
+	}
+	incident.Status = coretool.IncidentPaused
+	incident.Decision = coretool.RecoveryPause
+	if err := store.UpdateToolIncident(context.Background(), incident); err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.GetToolIncident(context.Background(), invocation.Context, incident.ID)
+	if err != nil || found.Status != coretool.IncidentPaused || found.Failure.Class != coretool.FailureClassTransient {
+		t.Fatalf("incident = %#v, err = %v", found, err)
+	}
+	incidents, err := store.ListToolIncidents(context.Background(), invocation.Context, 10)
+	if err != nil || len(incidents) != 1 {
+		t.Fatalf("incidents = %#v, err = %v", incidents, err)
+	}
+	digest, err := coretool.RecoveryActionDigest(incident, coretool.RecoveryRollback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval := coretool.RecoveryApproval{ID: "recovery-approval-1", IncidentID: incident.ID, Action: coretool.RecoveryRollback, ActionDigest: digest, Context: invocation.Context, Status: coretool.ApprovalPending, ExpiresAt: now().Add(time.Minute)}
+	if _, err := store.RequestToolRecoveryApproval(context.Background(), approval); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ApproveToolRecoveryApproval(context.Background(), approval.ID, "approver-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ConsumeToolRecoveryApproval(context.Background(), approval.ID, incident, coretool.RecoveryRollback); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneToolRecovery(context.Background(), now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetToolIncident(context.Background(), invocation.Context, incident.ID); err != coretool.ErrIncidentNotFound {
+		t.Fatalf("pruned incident error = %v", err)
+	}
+}
+
 func persistedInvocation(now time.Time) coretool.Invocation {
 	context := coretool.PolicyContext{Actor: coremaestro.Actor{ID: "user-1", Kind: coremaestro.ActorUser}, SessionID: "session-1"}
 	return coretool.Invocation{ID: "invocation-1", Context: context, DescriptorName: "agentflow.read_project", DescriptorVersion: "2", Input: json.RawMessage(`{"path":"README.md"}`), ActionDigest: "digest", IdempotencyKey: "key", Status: coretool.InvocationPendingApproval, PolicyID: "policy-1", PolicyVersion: "7", CreatedAt: now, UpdatedAt: now}

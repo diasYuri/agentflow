@@ -1,7 +1,9 @@
 package toolfabric
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/diasYuri/agentflow/internal/core/maestro"
@@ -22,6 +24,38 @@ func TestResolverPrefersProjectPolicyThenDeny(t *testing.T) {
 	}
 	if !decision.Applicable || decision.Allowed || decision.PolicyID != "project" || decision.RuleID != "deny-project" {
 		t.Fatalf("unexpected decision: %#v", decision)
+	}
+}
+
+func TestClassifyFailure(t *testing.T) {
+	tests := []struct {
+		name string
+		kind FailureKind
+		err  error
+		want FailureClass
+	}{
+		{name: "input", kind: FailureInput, err: errors.New("bad input"), want: FailureClassInput},
+		{name: "deadline", kind: FailureExecution, err: context.DeadlineExceeded, want: FailureClassTransient},
+		{name: "unavailable", kind: FailureExecution, err: errors.New("provider unavailable"), want: FailureClassTransient},
+		{name: "permanent", kind: FailureExecution, err: errors.New("invalid output"), want: FailureClassPermanent},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ClassifyFailure(test.kind, test.err); got != test.want {
+				t.Fatalf("class = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestResolverUsesGlobalRecoveryDefaults(t *testing.T) {
+	resolver := Resolver{Policies: []Policy{{ID: "allow", Version: "1", Rules: []PolicyRule{{ID: "rule", Effect: PolicyAllow, Capabilities: []string{"project.read"}}}}}}
+	decision, err := resolver.Resolve(testPolicyContext(), testDescriptor(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Recovery != DefaultRecoveryPolicy() {
+		t.Fatalf("recovery defaults = %#v", decision.Recovery)
 	}
 }
 

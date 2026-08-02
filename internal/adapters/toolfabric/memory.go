@@ -170,14 +170,18 @@ func (e Executor) ExecuteTool(ctx context.Context, descriptor coretool.Descripto
 }
 
 type InvocationStore struct {
-	mu          sync.RWMutex
-	invocations map[string]coretool.Invocation
-	idempotency map[string]string
-	events      []coretool.Event
+	mu                sync.RWMutex
+	invocations       map[string]coretool.Invocation
+	idempotency       map[string]string
+	events            []coretool.Event
+	incidents         map[string]coretool.Incident
+	attempts          []coretool.RecoveryAttempt
+	recoveryApprovals map[string]coretool.RecoveryApproval
+	now               func() time.Time
 }
 
 func NewInvocationStore() *InvocationStore {
-	return &InvocationStore{invocations: map[string]coretool.Invocation{}, idempotency: map[string]string{}}
+	return &InvocationStore{invocations: map[string]coretool.Invocation{}, idempotency: map[string]string{}, incidents: map[string]coretool.Incident{}, recoveryApprovals: map[string]coretool.RecoveryApproval{}, now: time.Now}
 }
 
 func (s *InvocationStore) FindToolInvocationByIdempotency(_ context.Context, scope coretool.PolicyContext, key string) (coretool.Invocation, error) {
@@ -242,6 +246,164 @@ func (s *InvocationStore) Events() []coretool.Event {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return append([]coretool.Event(nil), s.events...)
+}
+
+func (s *InvocationStore) CreateToolIncident(_ context.Context, incident coretool.Incident) error {
+	if err := incident.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.incidents[incident.ID]; exists {
+		return fmt.Errorf("tool incident already exists")
+	}
+	s.incidents[incident.ID] = incident
+	return nil
+}
+
+func (s *InvocationStore) UpdateToolIncident(_ context.Context, incident coretool.Incident) error {
+	if err := incident.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.incidents[incident.ID]; !exists {
+		return coretool.ErrIncidentNotFound
+	}
+	s.incidents[incident.ID] = incident
+	return nil
+}
+
+func (s *InvocationStore) AppendToolRecoveryAttempt(_ context.Context, attempt coretool.RecoveryAttempt) error {
+	if err := attempt.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.incidents[attempt.IncidentID]; !exists {
+		return coretool.ErrIncidentNotFound
+	}
+	s.attempts = append(s.attempts, attempt)
+	return nil
+}
+
+func (s *InvocationStore) GetToolIncident(_ context.Context, policy coretool.PolicyContext, id string) (coretool.Incident, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	incident, ok := s.incidents[id]
+	if !ok || idempotencyKey(incident.Context, "") != idempotencyKey(policy, "") {
+		return coretool.Incident{}, coretool.ErrIncidentNotFound
+	}
+	return incident, nil
+}
+
+func (s *InvocationStore) ListToolIncidents(_ context.Context, policy coretool.PolicyContext, limit int) ([]coretool.Incident, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 {
+		limit = 50
+	}
+	incidents := make([]coretool.Incident, 0, limit)
+	for _, incident := range s.incidents {
+		if idempotencyKey(incident.Context, "") == idempotencyKey(policy, "") {
+			incidents = append(incidents, incident)
+		}
+	}
+	sort.Slice(incidents, func(i, j int) bool { return incidents[i].CreatedAt.Before(incidents[j].CreatedAt) })
+	if len(incidents) > limit {
+		incidents = incidents[:limit]
+	}
+	return incidents, nil
+}
+
+func (s *InvocationStore) RecoveryAttempts() []coretool.RecoveryAttempt {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]coretool.RecoveryAttempt(nil), s.attempts...)
+}
+
+func (s *InvocationStore) PruneToolRecovery(_ context.Context, before time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := map[string]struct{}{}
+	for id, incident := range s.incidents {
+		if incident.CreatedAt.Before(before) {
+			delete(s.incidents, id)
+			removed[id] = struct{}{}
+		}
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	attempts := s.attempts[:0]
+	for _, attempt := range s.attempts {
+		if _, ok := removed[attempt.IncidentID]; !ok {
+			attempts = append(attempts, attempt)
+		}
+	}
+	s.attempts = attempts
+	for id, approval := range s.recoveryApprovals {
+		if _, ok := removed[approval.IncidentID]; ok {
+			delete(s.recoveryApprovals, id)
+		}
+	}
+	return nil
+}
+
+func (s *InvocationStore) RequestToolRecoveryApproval(_ context.Context, approval coretool.RecoveryApproval) (coretool.RecoveryApproval, error) {
+	if approval.ID == "" || approval.IncidentID == "" || !approval.Action.Valid() || approval.ActionDigest == "" || !approval.ExpiresAt.After(s.now().UTC()) {
+		return coretool.RecoveryApproval{}, fmt.Errorf("invalid recovery approval")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.recoveryApprovals[approval.ID]; exists {
+		return coretool.RecoveryApproval{}, fmt.Errorf("recovery approval already exists")
+	}
+	s.recoveryApprovals[approval.ID] = approval
+	return approval, nil
+}
+
+func (s *InvocationStore) GetToolRecoveryApproval(_ context.Context, id string) (coretool.RecoveryApproval, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	approval, ok := s.recoveryApprovals[id]
+	if !ok {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalRequired
+	}
+	return approval, nil
+}
+
+func (s *InvocationStore) ApproveToolRecoveryApproval(_ context.Context, id, actor string) (coretool.RecoveryApproval, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	approval, ok := s.recoveryApprovals[id]
+	if !ok {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalRequired
+	}
+	if !approval.ExpiresAt.After(s.now().UTC()) {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalExpired
+	}
+	if approval.Status != coretool.ApprovalPending {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalAlreadyUsed
+	}
+	approval.Status, approval.DecidedBy = coretool.ApprovalApproved, actor
+	s.recoveryApprovals[id] = approval
+	return approval, nil
+}
+
+func (s *InvocationStore) ConsumeToolRecoveryApproval(_ context.Context, id string, incident coretool.Incident, action coretool.RecoveryAction) (coretool.RecoveryApproval, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	approval, ok := s.recoveryApprovals[id]
+	if !ok {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalRequired
+	}
+	if err := approval.ValidFor(incident, action, s.now().UTC()); err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	approval.Status = coretool.ApprovalConsumed
+	s.recoveryApprovals[id] = approval
+	return approval, nil
 }
 
 func idempotencyKey(context coretool.PolicyContext, key string) string {

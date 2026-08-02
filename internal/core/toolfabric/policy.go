@@ -32,17 +32,19 @@ type PolicyRule struct {
 	MaxRisk          Risk                      `json:"max_risk,omitempty"`
 	MaxCost          int64                     `json:"max_cost,omitempty"`
 	ApprovalRequired bool                      `json:"approval_required"`
+	Recovery         RecoveryPolicy            `json:"recovery,omitempty"`
 	Priority         int                       `json:"priority,omitempty"`
 }
 
 type PolicyDecision struct {
-	Applicable       bool   `json:"applicable"`
-	Allowed          bool   `json:"allowed"`
-	ApprovalRequired bool   `json:"approval_required"`
-	PolicyID         string `json:"policy_id,omitempty"`
-	PolicyVersion    string `json:"policy_version,omitempty"`
-	RuleID           string `json:"rule_id,omitempty"`
-	Reason           string `json:"reason"`
+	Applicable       bool           `json:"applicable"`
+	Allowed          bool           `json:"allowed"`
+	ApprovalRequired bool           `json:"approval_required"`
+	PolicyID         string         `json:"policy_id,omitempty"`
+	PolicyVersion    string         `json:"policy_version,omitempty"`
+	RuleID           string         `json:"rule_id,omitempty"`
+	Reason           string         `json:"reason"`
+	Recovery         RecoveryPolicy `json:"recovery"`
 }
 
 type Resolver struct {
@@ -75,7 +77,7 @@ func (r Resolver) Resolve(context PolicyContext, descriptor Descriptor, estimate
 	selected := candidates[0]
 	return PolicyDecision{
 		Applicable: true, Allowed: selected.rule.Effect == PolicyAllow, ApprovalRequired: selected.rule.ApprovalRequired,
-		PolicyID: selected.policy.ID, PolicyVersion: selected.policy.Version, RuleID: selected.rule.ID, Reason: selected.reason,
+		PolicyID: selected.policy.ID, PolicyVersion: selected.policy.Version, RuleID: selected.rule.ID, Reason: selected.reason, Recovery: selected.rule.Recovery.Normalize(),
 	}, nil
 }
 
@@ -112,6 +114,9 @@ func (c policyCandidate) before(other policyCandidate) bool {
 
 func matchRule(policy Policy, rule PolicyRule, context PolicyContext, descriptor Descriptor, estimatedCost int64) (policyCandidate, bool) {
 	if strings.TrimSpace(policy.ID) == "" || strings.TrimSpace(policy.Version) == "" || strings.TrimSpace(rule.ID) == "" || (rule.Effect != PolicyAllow && rule.Effect != PolicyDeny) {
+		return policyCandidate{}, false
+	}
+	if rule.Recovery.Validate() != nil {
 		return policyCandidate{}, false
 	}
 	scope := context.Scope.Normalize()

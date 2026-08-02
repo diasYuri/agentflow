@@ -12,4 +12,5 @@ var (
 	ErrApprovalAlreadyUsed = errors.New("tool approval already used")
 	ErrGrantExpired        = errors.New("tool grant expired")
 	ErrInvalidTransition   = errors.New("invalid tool invocation transition")
+	ErrIncidentNotFound    = errors.New("tool incident not found")
 )

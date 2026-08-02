@@ -33,6 +33,9 @@ func NewStore(ctx context.Context, db *sql.DB, newID func() string, now func() t
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return nil, fmt.Errorf("create tool fabric schema: %w", err)
 	}
+	if err := ensureFailureClassColumn(ctx, db); err != nil {
+		return nil, fmt.Errorf("migrate tool fabric schema: %w", err)
+	}
 	return store, nil
 }
 
@@ -65,19 +68,19 @@ func (s *Store) CreateToolInvocation(ctx context.Context, invocation coretool.In
 	resultPayload, artifact, failureKind, failureMessage := invocationData(invocation)
 	scope := invocation.Context.Scope.Normalize()
 	_, err := s.db.ExecContext(ctx, `INSERT INTO tool_fabric_invocations (
-id, workspace_id, project_id, actor_id, actor_kind, session_id, task_id, correlation_id, descriptor_name, descriptor_version,
-input, action_digest, idempotency_key, status, policy_id, policy_version, approval_id, grant_id, result_payload, artifact,
-result_masked, failure_kind, failure_message, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	id, workspace_id, project_id, actor_id, actor_kind, session_id, task_id, correlation_id, descriptor_name, descriptor_version,
+	input, action_digest, idempotency_key, status, policy_id, policy_version, approval_id, grant_id, result_payload, artifact,
+	result_masked, failure_kind, failure_class, failure_message, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		invocation.ID, scope.WorkspaceID, scope.ProjectID, invocation.Context.Actor.ID, invocation.Context.Actor.Kind, invocation.Context.SessionID, invocation.Context.TaskID, invocation.Context.CorrelationID,
 		invocation.DescriptorName, invocation.DescriptorVersion, string(invocation.Input), invocation.ActionDigest, invocation.IdempotencyKey, invocation.Status, invocation.PolicyID, invocation.PolicyVersion,
-		nullable(invocation.ApprovalID), nullable(invocation.GrantID), nullable(resultPayload), nullable(artifact), resultMasked(invocation.Result), nullable(failureKind), nullable(failureMessage), stamp(invocation.CreatedAt), stamp(invocation.UpdatedAt))
+		nullable(invocation.ApprovalID), nullable(invocation.GrantID), nullable(resultPayload), nullable(artifact), resultMasked(invocation.Result), nullable(failureKind), nullable(failureClass(invocation)), nullable(failureMessage), stamp(invocation.CreatedAt), stamp(invocation.UpdatedAt))
 	return err
 }
 
 func (s *Store) UpdateToolInvocation(ctx context.Context, invocation coretool.Invocation) error {
 	resultPayload, artifact, failureKind, failureMessage := invocationData(invocation)
-	result, err := s.db.ExecContext(ctx, `UPDATE tool_fabric_invocations SET status = ?, approval_id = ?, grant_id = ?, result_payload = ?, artifact = ?, result_masked = ?, failure_kind = ?, failure_message = ?, updated_at = ? WHERE id = ?`,
-		invocation.Status, nullable(invocation.ApprovalID), nullable(invocation.GrantID), nullable(resultPayload), nullable(artifact), resultMasked(invocation.Result), nullable(failureKind), nullable(failureMessage), stamp(invocation.UpdatedAt), invocation.ID)
+	result, err := s.db.ExecContext(ctx, `UPDATE tool_fabric_invocations SET status = ?, approval_id = ?, grant_id = ?, result_payload = ?, artifact = ?, result_masked = ?, failure_kind = ?, failure_class = ?, failure_message = ?, updated_at = ? WHERE id = ?`,
+		invocation.Status, nullable(invocation.ApprovalID), nullable(invocation.GrantID), nullable(resultPayload), nullable(artifact), resultMasked(invocation.Result), nullable(failureKind), nullable(failureClass(invocation)), nullable(failureMessage), stamp(invocation.UpdatedAt), invocation.ID)
 	if err != nil {
 		return err
 	}
@@ -178,6 +181,201 @@ func (s *Store) RevokeToolGrant(ctx context.Context, grant coretool.SecretGrant)
 	return err
 }
 
+func (s *Store) CreateToolIncident(ctx context.Context, incident coretool.Incident) error {
+	if err := incident.Validate(); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(incident)
+	if err != nil {
+		return err
+	}
+	scope := incident.Context.Scope.Normalize()
+	_, err = s.db.ExecContext(ctx, `INSERT INTO tool_fabric_incidents (id, invocation_id, workspace_id, project_id, actor_id, session_id, task_id, created_at, value_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, incident.ID, incident.InvocationID, scope.WorkspaceID, scope.ProjectID, incident.Context.Actor.ID, incident.Context.SessionID, incident.Context.TaskID, stamp(incident.CreatedAt), string(raw))
+	return err
+}
+
+func (s *Store) UpdateToolIncident(ctx context.Context, incident coretool.Incident) error {
+	if err := incident.Validate(); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(incident)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE tool_fabric_incidents SET value_json = ? WHERE id = ?`, string(raw), incident.ID)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return coretool.ErrIncidentNotFound
+	}
+	return nil
+}
+
+func (s *Store) AppendToolRecoveryAttempt(ctx context.Context, attempt coretool.RecoveryAttempt) error {
+	if err := attempt.Validate(); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(attempt)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO tool_fabric_recovery_attempts (id, incident_id, invocation_id, created_at, value_json) VALUES (?, ?, ?, ?, ?)`, attempt.ID, attempt.IncidentID, attempt.InvocationID, stamp(attempt.StartedAt), string(raw))
+	return err
+}
+
+func (s *Store) GetToolIncident(ctx context.Context, policy coretool.PolicyContext, id string) (coretool.Incident, error) {
+	var raw string
+	scope := policy.Scope.Normalize()
+	err := s.db.QueryRowContext(ctx, `SELECT value_json FROM tool_fabric_incidents WHERE id = ? AND workspace_id = ? AND project_id = ? AND actor_id = ? AND session_id = ? AND task_id = ?`, id, scope.WorkspaceID, scope.ProjectID, policy.Actor.ID, policy.SessionID, policy.TaskID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return coretool.Incident{}, coretool.ErrIncidentNotFound
+	}
+	if err != nil {
+		return coretool.Incident{}, err
+	}
+	var incident coretool.Incident
+	if err := json.Unmarshal([]byte(raw), &incident); err != nil {
+		return coretool.Incident{}, err
+	}
+	return incident, nil
+}
+
+func (s *Store) ListToolIncidents(ctx context.Context, policy coretool.PolicyContext, limit int) ([]coretool.Incident, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	scope := policy.Scope.Normalize()
+	rows, err := s.db.QueryContext(ctx, `SELECT value_json FROM tool_fabric_incidents WHERE workspace_id = ? AND project_id = ? AND actor_id = ? AND session_id = ? AND task_id = ? ORDER BY created_at LIMIT ?`, scope.WorkspaceID, scope.ProjectID, policy.Actor.ID, policy.SessionID, policy.TaskID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	incidents := make([]coretool.Incident, 0)
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var incident coretool.Incident
+		if err := json.Unmarshal([]byte(raw), &incident); err != nil {
+			return nil, err
+		}
+		incidents = append(incidents, incident)
+	}
+	return incidents, rows.Err()
+}
+
+func (s *Store) PruneToolRecovery(ctx context.Context, before time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_fabric_recovery_approvals WHERE incident_id IN (SELECT id FROM tool_fabric_incidents WHERE created_at < ?)`, stamp(before)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_fabric_recovery_attempts WHERE incident_id IN (SELECT id FROM tool_fabric_incidents WHERE created_at < ?)`, stamp(before)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_fabric_incidents WHERE created_at < ?`, stamp(before)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) RequestToolRecoveryApproval(ctx context.Context, approval coretool.RecoveryApproval) (coretool.RecoveryApproval, error) {
+	if approval.ID == "" || approval.IncidentID == "" || !approval.Action.Valid() || approval.ActionDigest == "" || !approval.ExpiresAt.After(s.now().UTC()) {
+		return coretool.RecoveryApproval{}, fmt.Errorf("invalid recovery approval")
+	}
+	scope := approval.Context.Scope.Normalize()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO tool_fabric_recovery_approvals (id, incident_id, action, action_digest, workspace_id, project_id, actor_id, actor_kind, session_id, task_id, status, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, approval.ID, approval.IncidentID, approval.Action, approval.ActionDigest, scope.WorkspaceID, scope.ProjectID, approval.Context.Actor.ID, approval.Context.Actor.Kind, approval.Context.SessionID, approval.Context.TaskID, approval.Status, stamp(approval.ExpiresAt))
+	if err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	return approval, nil
+}
+
+func (s *Store) GetToolRecoveryApproval(ctx context.Context, id string) (coretool.RecoveryApproval, error) {
+	return s.recoveryApproval(ctx, id)
+}
+
+func (s *Store) ApproveToolRecoveryApproval(ctx context.Context, id, actor string) (coretool.RecoveryApproval, error) {
+	approval, err := s.recoveryApproval(ctx, id)
+	if err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	if !approval.ExpiresAt.After(s.now().UTC()) {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalExpired
+	}
+	if approval.Status != coretool.ApprovalPending {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalAlreadyUsed
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE tool_fabric_recovery_approvals SET status = ?, decided_by = ? WHERE id = ? AND status = ?`, coretool.ApprovalApproved, nullable(actor), id, coretool.ApprovalPending)
+	if err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	if count == 0 {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalAlreadyUsed
+	}
+	approval.Status, approval.DecidedBy = coretool.ApprovalApproved, actor
+	return approval, nil
+}
+
+func (s *Store) ConsumeToolRecoveryApproval(ctx context.Context, id string, incident coretool.Incident, action coretool.RecoveryAction) (coretool.RecoveryApproval, error) {
+	approval, err := s.recoveryApproval(ctx, id)
+	if err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	if err := approval.ValidFor(incident, action, s.now().UTC()); err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE tool_fabric_recovery_approvals SET status = ? WHERE id = ? AND status = ?`, coretool.ApprovalConsumed, id, coretool.ApprovalApproved)
+	if err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	if count == 0 {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalAlreadyUsed
+	}
+	approval.Status = coretool.ApprovalConsumed
+	return approval, nil
+}
+
+func (s *Store) recoveryApproval(ctx context.Context, id string) (coretool.RecoveryApproval, error) {
+	var approval coretool.RecoveryApproval
+	var workspaceID, projectID, actorID, actorKind, sessionID, taskID, action, digest, status, expires string
+	var decided sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT incident_id, action, action_digest, workspace_id, project_id, actor_id, actor_kind, session_id, task_id, status, expires_at, decided_by FROM tool_fabric_recovery_approvals WHERE id = ?`, id).Scan(&approval.IncidentID, &action, &digest, &workspaceID, &projectID, &actorID, &actorKind, &sessionID, &taskID, &status, &expires, &decided)
+	if errors.Is(err, sql.ErrNoRows) {
+		return coretool.RecoveryApproval{}, coretool.ErrApprovalRequired
+	}
+	if err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	approval.ID, approval.Action, approval.ActionDigest, approval.Status = id, coretool.RecoveryAction(action), digest, coretool.ApprovalStatus(status)
+	approval.Context = coretool.PolicyContext{Scope: coreworkspace.Context{WorkspaceID: coreworkspace.WorkspaceID(workspaceID), ProjectID: coreworkspace.ProjectID(projectID)}, Actor: coremaestro.Actor{ID: actorID, Kind: coremaestro.ActorKind(actorKind)}, SessionID: sessionID, TaskID: taskID}
+	approval.ExpiresAt, err = time.Parse(time.RFC3339Nano, expires)
+	if err != nil {
+		return coretool.RecoveryApproval{}, err
+	}
+	if decided.Valid {
+		approval.DecidedBy = decided.String
+	}
+	return approval, nil
+}
+
 func (s *Store) approval(ctx context.Context, id string) (coretool.Approval, error) {
 	var approval coretool.Approval
 	var expires string
@@ -202,9 +400,9 @@ func (s *Store) approval(ctx context.Context, id string) (coretool.Approval, err
 func scanInvocation(row *sql.Row) (coretool.Invocation, error) {
 	var invocation coretool.Invocation
 	var workspaceID, projectID, actorID, actorKind, sessionID, taskID, correlationID, input, actionDigest, idempotency, status, policyID, policyVersion, created, updated string
-	var approvalID, grantID, resultPayload, artifact, failureKind, failureMessage sql.NullString
+	var approvalID, grantID, resultPayload, artifact, failureKind, failureClass, failureMessage sql.NullString
 	var masked int
-	err := row.Scan(&invocation.ID, &workspaceID, &projectID, &actorID, &actorKind, &sessionID, &taskID, &correlationID, &invocation.DescriptorName, &invocation.DescriptorVersion, &input, &actionDigest, &idempotency, &status, &policyID, &policyVersion, &approvalID, &grantID, &resultPayload, &artifact, &masked, &failureKind, &failureMessage, &created, &updated)
+	err := row.Scan(&invocation.ID, &workspaceID, &projectID, &actorID, &actorKind, &sessionID, &taskID, &correlationID, &invocation.DescriptorName, &invocation.DescriptorVersion, &input, &actionDigest, &idempotency, &status, &policyID, &policyVersion, &approvalID, &grantID, &resultPayload, &artifact, &masked, &failureKind, &failureClass, &failureMessage, &created, &updated)
 	if err != nil {
 		return coretool.Invocation{}, err
 	}
@@ -235,7 +433,7 @@ func scanInvocation(row *sql.Row) (coretool.Invocation, error) {
 		}
 	}
 	if failureKind.Valid {
-		invocation.Failure = &coretool.Failure{Kind: coretool.FailureKind(failureKind.String), Message: failureMessage.String}
+		invocation.Failure = &coretool.Failure{Kind: coretool.FailureKind(failureKind.String), Class: coretool.FailureClass(failureClass.String), Message: failureMessage.String}
 	}
 	return invocation, nil
 }
@@ -253,6 +451,13 @@ func invocationData(invocation coretool.Invocation) (string, string, string, str
 		failureKind, failureMessage = string(invocation.Failure.Kind), invocation.Failure.Message
 	}
 	return resultPayload, artifact, failureKind, failureMessage
+}
+
+func failureClass(invocation coretool.Invocation) string {
+	if invocation.Failure == nil {
+		return ""
+	}
+	return string(invocation.Failure.Class)
 }
 
 func scopeArgs(policy coretool.PolicyContext) []any {
@@ -273,16 +478,28 @@ func resultMasked(result *coretool.Result) int {
 	return 0
 }
 
-const invocationSelect = `SELECT id, workspace_id, project_id, actor_id, actor_kind, session_id, task_id, correlation_id, descriptor_name, descriptor_version, input, action_digest, idempotency_key, status, policy_id, policy_version, approval_id, grant_id, result_payload, artifact, result_masked, failure_kind, failure_message, created_at, updated_at FROM tool_fabric_invocations `
+const invocationSelect = `SELECT id, workspace_id, project_id, actor_id, actor_kind, session_id, task_id, correlation_id, descriptor_name, descriptor_version, input, action_digest, idempotency_key, status, policy_id, policy_version, approval_id, grant_id, result_payload, artifact, result_masked, failure_kind, failure_class, failure_message, created_at, updated_at FROM tool_fabric_invocations `
 
 const schema = `
 CREATE TABLE IF NOT EXISTS tool_fabric_invocations (
  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, actor_kind TEXT NOT NULL, session_id TEXT NOT NULL, task_id TEXT NOT NULL, correlation_id TEXT NOT NULL,
  descriptor_name TEXT NOT NULL, descriptor_version TEXT NOT NULL, input BLOB NOT NULL, action_digest TEXT NOT NULL, idempotency_key TEXT NOT NULL, status TEXT NOT NULL, policy_id TEXT NOT NULL, policy_version TEXT NOT NULL,
- approval_id TEXT, grant_id TEXT, result_payload BLOB, artifact TEXT, result_masked INTEGER NOT NULL DEFAULT 0, failure_kind TEXT, failure_message TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ approval_id TEXT, grant_id TEXT, result_payload BLOB, artifact TEXT, result_masked INTEGER NOT NULL DEFAULT 0, failure_kind TEXT, failure_class TEXT, failure_message TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE(workspace_id, project_id, actor_id, session_id, task_id, idempotency_key)
 );
 CREATE TABLE IF NOT EXISTS tool_fabric_events (id INTEGER PRIMARY KEY AUTOINCREMENT, invocation_id TEXT NOT NULL, type TEXT NOT NULL, status TEXT NOT NULL, correlation_id TEXT, occurred_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tool_fabric_approvals (id TEXT PRIMARY KEY, invocation_id TEXT NOT NULL, action_digest TEXT NOT NULL, status TEXT NOT NULL, expires_at TEXT NOT NULL, decided_by TEXT);
 CREATE TABLE IF NOT EXISTS tool_fabric_grants (id TEXT PRIMARY KEY, invocation_id TEXT NOT NULL, capabilities TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT);
+CREATE TABLE IF NOT EXISTS tool_fabric_incidents (id TEXT PRIMARY KEY, invocation_id TEXT NOT NULL, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, session_id TEXT NOT NULL, task_id TEXT NOT NULL, created_at TEXT NOT NULL, value_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_tool_fabric_incidents_scope ON tool_fabric_incidents(workspace_id, project_id, actor_id, session_id, task_id, created_at);
+CREATE TABLE IF NOT EXISTS tool_fabric_recovery_attempts (id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, invocation_id TEXT NOT NULL, created_at TEXT NOT NULL, value_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tool_fabric_recovery_approvals (id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, action TEXT NOT NULL, action_digest TEXT NOT NULL, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, actor_kind TEXT NOT NULL, session_id TEXT NOT NULL, task_id TEXT NOT NULL, status TEXT NOT NULL, expires_at TEXT NOT NULL, decided_by TEXT);
 `
+
+func ensureFailureClassColumn(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, `ALTER TABLE tool_fabric_invocations ADD COLUMN failure_class TEXT`)
+	if err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	return nil
+}

@@ -86,14 +86,14 @@ func (g *Gateway) Invoke(ctx context.Context, request coretool.Request) (coretoo
 			if err := g.transition(ctx, &invocation, coretool.InvocationDenied); err != nil {
 				return coretool.Invocation{}, err
 			}
-			invocation.Failure = &coretool.Failure{Kind: coretool.FailurePolicy, Message: decision.Reason}
+			invocation.Failure = &coretool.Failure{Kind: coretool.FailurePolicy, Class: coretool.FailureClassPolicy, Message: decision.Reason}
 			if err := g.store.UpdateToolInvocation(ctx, invocation); err != nil {
 				return coretool.Invocation{}, err
 			}
 			return invocation, coretool.ErrPolicyDenied
 		}
 		invocation.Status = coretool.InvocationDenied
-		invocation.Failure = &coretool.Failure{Kind: coretool.FailurePolicy, Message: decision.Reason}
+		invocation.Failure = &coretool.Failure{Kind: coretool.FailurePolicy, Class: coretool.FailureClassPolicy, Message: decision.Reason}
 		if err := g.create(ctx, invocation); err != nil {
 			return coretool.Invocation{}, err
 		}
@@ -142,25 +142,24 @@ func (g *Gateway) Invoke(ctx context.Context, request coretool.Request) (coretoo
 			return coretool.Invocation{}, err
 		}
 	}
-	grant, err := g.broker.GrantToolAccess(ctx, invocation, descriptor, decision)
-	if err != nil {
-		return g.fail(ctx, invocation, coretool.FailureGrant, err)
-	}
-	defer g.broker.RevokeToolGrant(context.WithoutCancel(ctx), grant)
-	if err := grant.ValidFor(invocation, descriptor.Capability, g.now().UTC()); err != nil {
-		return g.fail(ctx, invocation, coretool.FailureGrant, err)
-	}
-	invocation.GrantID = grant.ID
 	if err := g.transition(ctx, &invocation, coretool.InvocationRunning); err != nil {
 		return coretool.Invocation{}, err
 	}
-	result, err := g.executor.ExecuteTool(ctx, descriptor, invocation, grant)
+	result, err := g.executeWithRecovery(ctx, &invocation, descriptor, decision, request.Context.Budget.MaxResultBytes)
 	if err != nil {
-		return g.fail(ctx, invocation, coretool.FailureExecution, err)
-	}
-	result = coretool.MaskResult(result)
-	if err := result.Validate(descriptor.OutputSchema, request.Context.Budget.MaxResultBytes); err != nil {
-		return g.fail(ctx, invocation, coretool.FailureExecution, err)
+		var fallback *recoveryFallbackError
+		if errors.As(err, &fallback) && fallback.action == coretool.RecoveryCancel {
+			invocation.Failure = &coretool.Failure{Kind: coretool.FailureExecution, Class: coretool.ClassifyFailure(coretool.FailureExecution, fallback.cause), Message: fallback.cause.Error()}
+			if transitionErr := g.transition(ctx, &invocation, coretool.InvocationCancelled); transitionErr != nil {
+				return coretool.Invocation{}, transitionErr
+			}
+			return invocation, InvocationError{Failure: *invocation.Failure, Cause: err}
+		}
+		kind := coretool.FailureExecution
+		if errors.Is(err, coretool.ErrGrantExpired) {
+			kind = coretool.FailureGrant
+		}
+		return g.fail(ctx, invocation, kind, err)
 	}
 	invocation.Result = &result
 	if err := g.transition(ctx, &invocation, coretool.InvocationSucceeded); err != nil {
@@ -253,12 +252,107 @@ func (g *Gateway) transition(ctx context.Context, invocation *coretool.Invocatio
 }
 
 func (g *Gateway) fail(ctx context.Context, invocation coretool.Invocation, kind coretool.FailureKind, cause error) (coretool.Invocation, error) {
-	invocation.Failure = &coretool.Failure{Kind: kind, Message: cause.Error()}
+	invocation.Failure = &coretool.Failure{Kind: kind, Class: coretool.ClassifyFailure(kind, cause), Message: cause.Error()}
 	if err := g.transition(ctx, &invocation, coretool.InvocationFailed); err != nil {
 		return coretool.Invocation{}, err
 	}
 	return invocation, InvocationError{Failure: *invocation.Failure, Cause: cause}
 }
+
+func (g *Gateway) executeWithRecovery(ctx context.Context, invocation *coretool.Invocation, descriptor coretool.Descriptor, decision coretool.PolicyDecision, maxResultBytes int64) (coretool.Result, error) {
+	recovery := decision.Recovery.Normalize()
+	var incident *coretool.Incident
+	store, persistsRecovery := g.store.(ports.ToolRecoveryStore)
+	for attempt := 0; ; attempt++ {
+		grant, err := g.broker.GrantToolAccess(ctx, *invocation, descriptor, decision)
+		if err == nil {
+			err = grant.ValidFor(*invocation, descriptor.Capability, g.now().UTC())
+		}
+		if err == nil {
+			invocation.GrantID = grant.ID
+			err = g.store.UpdateToolInvocation(ctx, *invocation)
+		}
+		var result coretool.Result
+		if err == nil {
+			result, err = g.executor.ExecuteTool(ctx, descriptor, *invocation, grant)
+			if err == nil {
+				result = coretool.MaskResult(result)
+				err = result.Validate(descriptor.OutputSchema, maxResultBytes)
+			}
+		}
+		if grant.ID != "" {
+			_ = g.broker.RevokeToolGrant(context.WithoutCancel(ctx), grant)
+		}
+		if err == nil {
+			if incident != nil {
+				incident.Status, incident.Decision, incident.UpdatedAt = coretool.IncidentResolved, coretool.RecoveryRetry, g.now().UTC()
+				if updateErr := store.UpdateToolIncident(ctx, *incident); updateErr != nil {
+					return coretool.Result{}, updateErr
+				}
+			}
+			return result, nil
+		}
+
+		kind := coretool.FailureExecution
+		if grant.ID == "" || errors.Is(err, coretool.ErrGrantExpired) {
+			kind = coretool.FailureGrant
+		}
+		failure := coretool.Failure{Kind: kind, Class: coretool.ClassifyFailure(kind, err), Message: err.Error()}
+		canRetry := descriptor.Idempotent && failure.Class.Retryable() && attempt < recovery.MaxRetries
+		if persistsRecovery && incident == nil {
+			created := coretool.Incident{ID: g.newID(), InvocationID: invocation.ID, Context: invocation.Context, PolicyID: invocation.PolicyID, PolicyVersion: invocation.PolicyVersion, Failure: failure, Status: coretool.IncidentRecovering, Decision: coretool.RecoveryRetry, Evidence: []string{failure.Message}, CreatedAt: g.now().UTC(), UpdatedAt: g.now().UTC()}
+			if createErr := store.CreateToolIncident(ctx, created); createErr != nil {
+				return coretool.Result{}, createErr
+			}
+			if pruneErr := store.PruneToolRecovery(ctx, g.now().UTC().AddDate(0, 0, -90)); pruneErr != nil {
+				return coretool.Result{}, pruneErr
+			}
+			incident = &created
+		}
+		if incident != nil {
+			action := coretool.RecoveryRetry
+			if !canRetry {
+				action = recovery.Fallback
+			}
+			recoveryAttempt := coretool.RecoveryAttempt{ID: g.newID(), IncidentID: incident.ID, InvocationID: invocation.ID, Number: attempt + 1, Action: action, Failure: &failure, StartedAt: g.now().UTC(), FinishedAt: g.now().UTC()}
+			if appendErr := store.AppendToolRecoveryAttempt(ctx, recoveryAttempt); appendErr != nil {
+				return coretool.Result{}, appendErr
+			}
+		}
+		if canRetry {
+			continue
+		}
+		if incident != nil {
+			incident.Status, incident.Decision, incident.UpdatedAt = incidentStatus(recovery.Fallback), recovery.Fallback, g.now().UTC()
+			if updateErr := store.UpdateToolIncident(ctx, *incident); updateErr != nil {
+				return coretool.Result{}, updateErr
+			}
+		}
+		if recovery.Fallback == coretool.RecoveryCancel {
+			return coretool.Result{}, &recoveryFallbackError{action: recovery.Fallback, cause: err}
+		}
+		return coretool.Result{}, err
+	}
+}
+
+func incidentStatus(action coretool.RecoveryAction) coretool.IncidentStatus {
+	switch action {
+	case coretool.RecoveryCancel:
+		return coretool.IncidentCancelled
+	case coretool.RecoveryFail:
+		return coretool.IncidentFailed
+	default:
+		return coretool.IncidentPaused
+	}
+}
+
+type recoveryFallbackError struct {
+	action coretool.RecoveryAction
+	cause  error
+}
+
+func (e *recoveryFallbackError) Error() string { return e.cause.Error() }
+func (e *recoveryFallbackError) Unwrap() error { return e.cause }
 
 type InvocationError struct {
 	Failure coretool.Failure

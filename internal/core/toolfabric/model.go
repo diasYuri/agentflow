@@ -169,8 +169,9 @@ const (
 )
 
 type Failure struct {
-	Kind    FailureKind `json:"kind"`
-	Message string      `json:"message"`
+	Kind    FailureKind  `json:"kind"`
+	Class   FailureClass `json:"class,omitempty"`
+	Message string       `json:"message"`
 }
 
 type ArtifactReference struct {

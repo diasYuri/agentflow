@@ -12,7 +12,7 @@ Esta é a única ordem canônica de entrega. “Plataforma” é o substrato de 
 
 
 
-8. [Memória, conhecimento e skills confiáveis](platform/04-memoria-conhecimento-e-skills.md) — ingestão, retrieval, proveniência, confiança e promoção/revogação de skills.
+
 9. [Recuperação, incidentes e replanejamento guardado](maestro-harness/05-politicas-aprovacoes-e-recuperacao.md) — incidentes, fallback, rollback e replanejamento sob política.
 10. [Observabilidade, avaliação e roteamento](maestro-harness/06-observabilidade-avaliacao-e-roteamento.md) — corpus, replay, scorecards, shadow mode e automação limitada.
 11. [Canais, API e experiência multiprojeto](platform/05-canais-e-experiencia-multiprojeto.md) — CLI, Web, Slack, API/SDK e dashboards sobre contratos estabilizados.

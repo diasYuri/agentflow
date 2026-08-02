@@ -23,7 +23,7 @@ func TestGatewayExecutesOnceMasksResultAndAuditsLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if invocation.Status != coretool.InvocationSucceeded || invocation.Result == nil || string(invocation.Result.Payload) != `{"token":"[REDACTED]","value":"ok"}` {
+	if invocation.Status != coretool.InvocationSucceeded || invocation.GrantID == "" || invocation.Result == nil || string(invocation.Result.Payload) != `{"token":"[REDACTED]","value":"ok"}` {
 		t.Fatalf("unexpected invocation: %#v", invocation)
 	}
 	second, err := gateway.Invoke(context.Background(), request)
@@ -124,13 +124,40 @@ func TestGatewayEnforcesDescriptorScopeBeforePolicyOrExecution(t *testing.T) {
 func TestGatewayPolicyDenialNeverCallsExecutor(t *testing.T) {
 	gateway, calls := newGateway(t, false, false)
 	invocation, err := gateway.Invoke(context.Background(), testRequest("key-denied", ""))
-	if !errors.Is(err, coretool.ErrPolicyDenied) || invocation.Status != coretool.InvocationDenied || *calls != 0 {
+	if !errors.Is(err, coretool.ErrPolicyDenied) || invocation.Status != coretool.InvocationDenied || invocation.Failure == nil || invocation.Failure.Class != coretool.FailureClassPolicy || *calls != 0 {
 		t.Fatalf("expected denied invocation, got %#v %v calls=%d", invocation, err, *calls)
 	}
 }
 
+func TestGatewayCancelsInvocationWhenRecoveryFallbackIsCancel(t *testing.T) {
+	descriptor := coretool.Descriptor{Name: "agentflow.read_project", Version: "1", Capability: "project.read", SideEffect: coretool.SideEffectNone, Scope: coretool.ScopeProject, Risk: coretool.RiskRead, Idempotent: true, InputSchema: map[string]any{"type": "object"}}
+	registry, err := adapter.NewRegistry(descriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return time.Date(2026, 8, 2, 12, 0, 0, 0, time.UTC) }
+	resolver := adapter.Resolver{Resolver: coretool.Resolver{Policies: []coretool.Policy{{ID: "policy", Version: "1", Rules: []coretool.PolicyRule{{ID: "allow", Effect: coretool.PolicyAllow, Capabilities: []string{"project.read"}, Recovery: coretool.RecoveryPolicy{Configured: true, MaxRetries: 0, Fallback: coretool.RecoveryCancel, ReplanRequiresApproval: true, RollbackRequiresApproval: true}}}}}}}
+	store := adapter.NewInvocationStore()
+	ids, calls := 0, 0
+	gateway, err := appfabric.NewGateway(registry, resolver, adapter.NewApprovalGate(now), adapter.Broker{NewID: func() string { ids++; return fmt.Sprintf("id-%d", ids) }, Now: now}, adapter.Executor{Handlers: map[string]adapter.ExecutorFunc{descriptor.Name: func(context.Context, coretool.Descriptor, coretool.Invocation, coretool.SecretGrant) (coretool.Result, error) {
+		calls++
+		return coretool.Result{}, errors.New("executor unavailable")
+	}}}, store, func() string { ids++; return fmt.Sprintf("id-%d", ids) }, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocation, err := gateway.Invoke(context.Background(), testRequest("cancel-fallback", ""))
+	if err == nil || invocation.Status != coretool.InvocationCancelled || invocation.GrantID == "" || calls != 1 {
+		t.Fatalf("invocation = %#v, err = %v, calls = %d", invocation, err, calls)
+	}
+	incidents, err := store.ListToolIncidents(context.Background(), invocation.Context, 10)
+	if err != nil || len(incidents) != 1 || incidents[0].Status != coretool.IncidentCancelled || incidents[0].Decision != coretool.RecoveryCancel {
+		t.Fatalf("incidents = %#v, err = %v", incidents, err)
+	}
+}
+
 func TestGatewayRevocationBlocksNewInvocationAndGrant(t *testing.T) {
-	descriptor := coretool.Descriptor{Name: "agentflow.read_project", Version: "1", Capability: "project.read", SideEffect: coretool.SideEffectNone, Scope: coretool.ScopeProject, Risk: coretool.RiskRead, InputSchema: map[string]any{"type": "object"}}
+	descriptor := coretool.Descriptor{Name: "agentflow.read_project", Version: "1", Capability: "project.read", SideEffect: coretool.SideEffectNone, Scope: coretool.ScopeProject, Risk: coretool.RiskRead, Idempotent: true, InputSchema: map[string]any{"type": "object"}}
 	registry, err := adapter.NewRegistry(descriptor)
 	if err != nil {
 		t.Fatal(err)
@@ -155,8 +182,8 @@ func TestGatewayRevocationBlocksNewInvocationAndGrant(t *testing.T) {
 	}
 }
 
-func TestGatewayClassifiesExecutorFailureAndDoesNotRetry(t *testing.T) {
-	descriptor := coretool.Descriptor{Name: "agentflow.read_project", Version: "1", Capability: "project.read", SideEffect: coretool.SideEffectNone, Scope: coretool.ScopeProject, Risk: coretool.RiskRead, InputSchema: map[string]any{"type": "object"}}
+func TestGatewayClassifiesExecutorFailureRetriesAndPausesIncident(t *testing.T) {
+	descriptor := coretool.Descriptor{Name: "agentflow.read_project", Version: "1", Capability: "project.read", SideEffect: coretool.SideEffectNone, Scope: coretool.ScopeProject, Risk: coretool.RiskRead, Idempotent: true, InputSchema: map[string]any{"type": "object"}}
 	registry, err := adapter.NewRegistry(descriptor)
 	if err != nil {
 		t.Fatal(err)
@@ -170,11 +197,71 @@ func TestGatewayClassifiesExecutorFailureAndDoesNotRetry(t *testing.T) {
 	}
 	request := testRequest("executor-failure", "")
 	invocation, err := gateway.Invoke(context.Background(), request)
-	if err == nil || invocation.Status != coretool.InvocationFailed || invocation.Failure == nil || invocation.Failure.Kind != coretool.FailureExecution || failure.calls != 1 {
+	if err == nil || invocation.Status != coretool.InvocationFailed || invocation.GrantID == "" || invocation.Failure == nil || invocation.Failure.Kind != coretool.FailureExecution || invocation.Failure.Class != coretool.FailureClassTransient || failure.calls != 3 {
 		t.Fatalf("unexpected failed invocation %#v %v calls=%d", invocation, err, failure.calls)
 	}
-	if _, err := gateway.Invoke(context.Background(), request); err == nil || failure.calls != 1 {
+	if _, err := gateway.Invoke(context.Background(), request); err == nil || failure.calls != 3 {
 		t.Fatalf("failure must be returned from the idempotent record without another execution: %v calls=%d", err, failure.calls)
+	}
+}
+
+func TestGatewayResolvesIncidentWhenTransientRetrySucceeds(t *testing.T) {
+	descriptor := coretool.Descriptor{Name: "agentflow.read_project", Version: "1", Capability: "project.read", SideEffect: coretool.SideEffectNone, Scope: coretool.ScopeProject, Risk: coretool.RiskRead, Idempotent: true, InputSchema: map[string]any{"type": "object"}}
+	registry, err := adapter.NewRegistry(descriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC) }
+	store := adapter.NewInvocationStore()
+	calls, ids := 0, 0
+	gateway, err := appfabric.NewGateway(registry, &revocableResolver{}, adapter.NewApprovalGate(now), adapter.Broker{NewID: func() string { ids++; return fmt.Sprintf("id-%d", ids) }, Now: now}, adapter.Executor{Handlers: map[string]adapter.ExecutorFunc{descriptor.Name: func(context.Context, coretool.Descriptor, coretool.Invocation, coretool.SecretGrant) (coretool.Result, error) {
+		calls++
+		if calls < 3 {
+			return coretool.Result{}, errors.New("executor unavailable")
+		}
+		return coretool.Result{Payload: json.RawMessage(`{"value":"ok"}`)}, nil
+	}}}, store, func() string { ids++; return fmt.Sprintf("id-%d", ids) }, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocation, err := gateway.Invoke(context.Background(), testRequest("retry-success", ""))
+	if err != nil || invocation.Status != coretool.InvocationSucceeded || calls != 3 {
+		t.Fatalf("invocation = %#v, err = %v, calls = %d", invocation, err, calls)
+	}
+	incidents, err := store.ListToolIncidents(context.Background(), invocation.Context, 10)
+	if err != nil || len(incidents) != 1 || incidents[0].Status != coretool.IncidentResolved {
+		t.Fatalf("incidents = %#v, err = %v", incidents, err)
+	}
+	if attempts := store.RecoveryAttempts(); len(attempts) != 2 || attempts[0].Action != coretool.RecoveryRetry {
+		t.Fatalf("attempts = %#v", attempts)
+	}
+}
+
+func TestRecoveryApprovalIsBoundToIncidentActionAndConsumedOnce(t *testing.T) {
+	store := adapter.NewInvocationStore()
+	policy := testRequest("recovery-approval", "").Context
+	now := time.Now().UTC()
+	incident := coretool.Incident{ID: "incident-1", InvocationID: "invocation-1", Context: policy, PolicyID: "policy", PolicyVersion: "1", Failure: coretool.Failure{Kind: coretool.FailureExecution, Class: coretool.FailureClassTransient, Message: "unavailable"}, Status: coretool.IncidentPaused, Decision: coretool.RecoveryPause, CreatedAt: now, UpdatedAt: now}
+	if err := store.CreateToolIncident(context.Background(), incident); err != nil {
+		t.Fatal(err)
+	}
+	ids := 0
+	service, err := appfabric.NewRecoveryService(store, store, func() string { ids++; return fmt.Sprintf("approval-%d", ids) }, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := service.RequestApproval(context.Background(), policy, incident.ID, coretool.RecoveryRollback, coretool.DefaultRecoveryPolicy())
+	if err != nil || approval.Status != coretool.ApprovalPending {
+		t.Fatalf("approval = %#v, err = %v", approval, err)
+	}
+	if _, err := service.Approve(context.Background(), policy, approval.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ConsumeApproval(context.Background(), policy, approval.ID, incident.ID, coretool.RecoveryRollback); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ConsumeApproval(context.Background(), policy, approval.ID, incident.ID, coretool.RecoveryRollback); !errors.Is(err, coretool.ErrApprovalAlreadyUsed) {
+		t.Fatalf("reused approval error = %v", err)
 	}
 }
 
