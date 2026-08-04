@@ -21,6 +21,7 @@ import (
 const (
 	defaultChatAgentTimeout    = 60 * time.Second
 	defaultChatAgentHistoryLen = 40
+	ChannelRetention           = 90 * 24 * time.Hour
 )
 
 // ChatAgent is the narrow interface the channel service uses to produce
@@ -69,6 +70,9 @@ type Service struct {
 // adapters own the meaning of the external fields and pass only opaque values
 // into this layer.
 type ConversationInput struct {
+	WorkspaceID         string
+	ActorID             string
+	ActorKind           string
 	ProjectName         string
 	Title               string
 	Provider            string

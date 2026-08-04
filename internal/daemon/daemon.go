@@ -12,9 +12,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/thejerf/suture/v4"
 
+	channelsqlite "github.com/diasYuri/agentflow/internal/adapters/channel/sqlite"
 	executionsqlite "github.com/diasYuri/agentflow/internal/adapters/execution/sqlite"
 	knowledgeruntime "github.com/diasYuri/agentflow/internal/adapters/knowledge/runtime"
+	maestrogoal "github.com/diasYuri/agentflow/internal/adapters/maestro/goal"
+	maestrosqlite "github.com/diasYuri/agentflow/internal/adapters/maestro/sqlite"
+	channelapp "github.com/diasYuri/agentflow/internal/app/channel"
 	executionapp "github.com/diasYuri/agentflow/internal/app/execution"
+	maestroapp "github.com/diasYuri/agentflow/internal/app/maestro"
 	resourceapp "github.com/diasYuri/agentflow/internal/app/resource"
 	"github.com/diasYuri/agentflow/internal/bootstrap"
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
@@ -72,6 +77,24 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		return err
 	}
 	defer knowledgeStore.Close()
+	maestroStore, err := maestrosqlite.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("open maestro store: %w", err)
+	}
+	defer maestroStore.Close()
+	maestroService, err := maestroapp.NewService(maestroStore, maestrogoal.LegacyPlanner{}, nil, nil, uuid.NewString, time.Now)
+	if err != nil {
+		return fmt.Errorf("configure maestro harness: %w", err)
+	}
+	channelStore, err := channelsqlite.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("open channel mapping store: %w", err)
+	}
+	defer channelStore.Close()
+	channelGateway, err := channelapp.NewGateway(channelStore, maestroService)
+	if err != nil {
+		return fmt.Errorf("configure channel gateway: %w", err)
+	}
 	executionStore, err := executionsqlite.Open(ctx, cfg.DBPath)
 	if err != nil {
 		return fmt.Errorf("open execution store: %w", err)
@@ -97,6 +120,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	manager.SetCircuitBreaker(breaker)
 	server := NewServer(cfg, manager, startedAt, stop, logger, health)
 	server.SetKnowledgeService(knowledgeService, knowledgeActor)
+	server.SetChannelGateway(channelGateway)
 	manager.SetKnowledge(knowledgeruntime.Context{Service: knowledgeService}, knowledgeActor)
 	workspaces, err := bootstrap.NewWorkspaceService(filepath.Dir(cfg.DBPath))
 	if err != nil {

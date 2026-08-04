@@ -3,6 +3,7 @@ import type {
 	Diagnostic,
 	HealthResponse,
 	Message,
+	Objective,
 	PickFolderResponse,
 	Project,
 	RunWorkflowRequest,
@@ -60,6 +61,39 @@ export const api = {
 			fetchJSON<{ workspaces: Workspace[] | null }>("/api/v1/workspaces").then(
 				(r) => arrayOrEmpty(r.workspaces),
 			),
+	},
+
+	objectives: {
+		list: (projectId?: string) => {
+			const params = new URLSearchParams();
+			if (projectId) params.set("project_id", projectId);
+			const suffix = params.size ? `?${params.toString()}` : "";
+			return fetchJSON<{ objectives: Objective[] | null }>(
+				`/api/v2/objectives${suffix}`,
+			).then((r) => arrayOrEmpty(r.objectives));
+		},
+		create: (intent: string, projectId?: string) => {
+			const params = new URLSearchParams();
+			if (projectId) params.set("project_id", projectId);
+			const suffix = params.size ? `?${params.toString()}` : "";
+			return fetchJSON<Objective>(`/api/v2/objectives${suffix}`, {
+				method: "POST",
+				body: JSON.stringify({ intent }),
+			});
+		},
+		action: (
+			id: string,
+			action: "approve" | "plan" | "pause" | "cancel",
+			projectId?: string,
+		) => {
+			const params = new URLSearchParams();
+			if (projectId) params.set("project_id", projectId);
+			const suffix = params.size ? `?${params.toString()}` : "";
+			return fetchJSON<Objective>(
+				`/api/v2/objectives/${encodeURIComponent(id)}/${action}${suffix}`,
+				{ method: "POST" },
+			);
+		},
 	},
 
 	projects: {

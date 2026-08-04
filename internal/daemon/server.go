@@ -15,6 +15,7 @@ import (
 
 	"github.com/thejerf/suture/v4"
 
+	channelapp "github.com/diasYuri/agentflow/internal/app/channel"
 	appknowledge "github.com/diasYuri/agentflow/internal/app/knowledge"
 	coremaestro "github.com/diasYuri/agentflow/internal/core/maestro"
 	coreports "github.com/diasYuri/agentflow/internal/core/ports"
@@ -33,6 +34,7 @@ type Server struct {
 	knowledge      *appknowledge.Service
 	knowledgeActor coremaestro.Actor
 	reviewerActor  coremaestro.Actor
+	channelGateway *channelapp.Gateway
 }
 
 type workspaceContextResolver interface {
@@ -58,6 +60,8 @@ func (s *Server) SetKnowledgeService(service *appknowledge.Service, actor corema
 	s.knowledge, s.knowledgeActor = service, actor
 	s.reviewerActor = coremaestro.Actor{ID: actor.ID, Kind: coremaestro.ActorService, DisplayName: "agentflow-reviewer"}
 }
+
+func (s *Server) SetChannelGateway(gateway *channelapp.Gateway) { s.channelGateway = gateway }
 
 func (s *Server) Serve(ctx context.Context) error {
 	if err := os.MkdirAll(parentDir(s.cfg.SocketPath), 0o755); err != nil {
@@ -109,6 +113,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/v1/providers/health", s.handleProviderHealth)
 	mux.HandleFunc("/v1/heal-jobs", s.handleHealJobs)
 	mux.HandleFunc("/v1/knowledge/", s.handleKnowledge)
+	mux.HandleFunc("/v2/channel/mappings", s.handleChannelMappings)
+	mux.HandleFunc("/v2/channel/mappings/", s.handleChannelMapping)
+	mux.HandleFunc("/v2/objectives", s.handleV2Objectives)
+	mux.HandleFunc("/v2/objectives/", s.handleV2Objective)
+	mux.HandleFunc("/v2/plans/", s.handleV2Plan)
 	registerDebugRoutes(mux)
 	return mux
 }

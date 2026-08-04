@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/diasYuri/agentflow/internal/agentchannel"
 	"github.com/diasYuri/agentflow/internal/agentchannel/chatagent"
 	"github.com/diasYuri/agentflow/internal/agentchannel/events"
 	"github.com/diasYuri/agentflow/internal/agentchannel/persistence"
@@ -147,6 +148,10 @@ func (c *Command) openAPI(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("open web db: %w", err)
 	}
+	if _, err := persistence.NewSessionRepository(db).PurgeInactiveBefore(ctx, time.Now().UTC().Add(-agentchannel.ChannelRetention)); err != nil {
+		_ = db.Close()
+		return fmt.Errorf("purge expired channel sessions: %w", err)
+	}
 	projects := c.Projects
 	if projects == nil {
 		projects = app.NewProjectRegistry(nil)
@@ -181,6 +186,7 @@ func (c *Command) openAPI(ctx context.Context) error {
 		ChatAgent:             agent,
 		ChatAgentTimeout:      agentTimeout,
 		ChatAgentHistoryLimit: c.Settings.ChatAgent.HistoryLimit,
+		ChannelV2:             daemonClient,
 	})
 	if err != nil {
 		_ = db.Close()

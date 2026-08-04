@@ -31,6 +31,8 @@ func NewRootCommand() *cobra.Command {
 		newWorkspaceCommand(),
 		newProjectCommand(opts),
 		newKnowledgeCommand(opts),
+		newObjectiveCommand(opts),
+		newChannelMappingCommand(opts),
 		newDaemonCommand(opts),
 		newWorkflowCommand(opts),
 		newWebCommand(),

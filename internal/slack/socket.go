@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/diasYuri/agentflow/internal/agentchannel"
+	corechannel "github.com/diasYuri/agentflow/internal/core/channel"
 )
 
 type socketRunner struct {
@@ -113,6 +114,15 @@ func (r *socketRunner) handleEventsAPI(ctx context.Context, envelope socketEnvel
 	if !ok {
 		return nil
 	}
+	if r.processor.mappings != nil {
+		mapping, err := r.processor.mappings.ResolveChannelMappingV2(ctx, "slack", input.Conversation.ExternalWorkspaceID, input.Conversation.ExternalUserID)
+		if err != nil {
+			return fmt.Errorf("resolve slack identity mapping: %w", err)
+		}
+		input.Conversation.WorkspaceID = string(mapping.WorkspaceID)
+		input.Conversation.ActorID = mapping.Actor.ID
+		input.Conversation.ActorKind = string(mapping.Actor.Kind)
+	}
 	_, err := r.processor.submitter.SubmitUserMessage(ctx, input)
 	if err != nil {
 		return fmt.Errorf("submit slack message: %w", err)
@@ -132,6 +142,11 @@ type processor struct {
 	projectName string
 	teamIDFn    func(payloadTeamID string) string
 	botUserID   string
+	mappings    mappingResolver
+}
+
+type mappingResolver interface {
+	ResolveChannelMappingV2(context.Context, string, string, string) (corechannel.IdentityMapping, error)
 }
 
 type submitter interface {

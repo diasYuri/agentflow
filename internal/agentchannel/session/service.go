@@ -93,6 +93,8 @@ type CreateInput struct {
 	ExternalChannelID   string
 	ExternalThreadID    string
 	ExternalUserID      string
+	ActorID             string
+	ActorKind           string
 	Metadata            map[string]any
 }
 
@@ -158,6 +160,8 @@ func (s *Sessions) Create(ctx context.Context, input CreateInput) (persistence.S
 		ExternalChannelID:   strings.TrimSpace(input.ExternalChannelID),
 		ExternalThreadID:    strings.TrimSpace(input.ExternalThreadID),
 		ExternalUserID:      strings.TrimSpace(input.ExternalUserID),
+		ActorID:             strings.TrimSpace(input.ActorID),
+		ActorKind:           strings.TrimSpace(input.ActorKind),
 		CreatedAt:           now,
 		UpdatedAt:           now,
 		Metadata:            input.Metadata,

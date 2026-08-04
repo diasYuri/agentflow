@@ -16,6 +16,9 @@ import (
 // new session for it. Web callers may skip this and use explicit session IDs.
 func (s *Service) ResolveConversation(ctx context.Context, input ConversationInput) (persistence.Session, error) {
 	return s.Sessions.ResolveOrCreateByExternalKey(ctx, session.CreateInput{
+		WorkspaceID:         input.WorkspaceID,
+		ActorID:             input.ActorID,
+		ActorKind:           input.ActorKind,
 		ProjectName:         input.ProjectName,
 		Title:               input.Title,
 		Provider:            input.Provider,

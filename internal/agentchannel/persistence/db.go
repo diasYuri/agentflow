@@ -81,6 +81,8 @@ func (db *DB) applySchemaUpgrades(ctx context.Context) error {
 		"external_channel_id":   "TEXT",
 		"external_thread_id":    "TEXT",
 		"external_user_id":      "TEXT",
+		"actor_id":              "TEXT",
+		"actor_kind":            "TEXT",
 	}
 	for name, spec := range columns {
 		exists, err := db.columnExists(ctx, "sessions", name)
@@ -142,6 +144,8 @@ func (db *DB) ensureNullableSessionProject(ctx context.Context) error {
     external_channel_id TEXT,
     external_thread_id TEXT,
     external_user_id TEXT,
+    actor_id TEXT,
+    actor_kind TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     last_message_at TEXT,
@@ -151,12 +155,12 @@ func (db *DB) ensureNullableSessionProject(ctx context.Context) error {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions_new (
     id, workspace_id, project_id, project_name, project_path, title, status, provider, model,
-    source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id,
+    source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id, actor_id, actor_kind,
     created_at, updated_at, last_message_at, metadata
 )
 SELECT
     id, workspace_id, project_id, project_name, project_path, title, status, provider, model,
-    source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id,
+    source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id, actor_id, actor_kind,
     created_at, updated_at, last_message_at, metadata
 FROM sessions`); err != nil {
 		return fmt.Errorf("copy sessions: %w", err)

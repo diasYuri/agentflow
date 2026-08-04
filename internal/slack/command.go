@@ -41,6 +41,7 @@ type Command struct {
 	Stdout      io.Writer
 	Daemon      DaemonChecker
 	Projects    session.ProjectResolver
+	Mappings    mappingResolver
 
 	db        *persistence.DB
 	broker    *events.Broker
@@ -73,6 +74,9 @@ func (c *Command) Run(ctx context.Context) error {
 	}
 	if c.Daemon == nil {
 		c.Daemon = NewDefaultDaemonChecker(c.Settings.Paths.DaemonSocket)
+	}
+	if c.Mappings == nil {
+		c.Mappings = daemon.NewClient(c.Settings.Paths.DaemonSocket)
 	}
 	if err := os.MkdirAll(c.Settings.Paths.Root, 0o755); err != nil {
 		return fmt.Errorf("ensure agentflow root: %w", err)
@@ -115,6 +119,7 @@ func (c *Command) Run(ctx context.Context) error {
 			return c.teamID
 		},
 		botUserID: c.botUserID,
+		mappings:  c.Mappings,
 	}, c.Logger)
 	return runner.Run(ctx)
 }
@@ -123,6 +128,10 @@ func (c *Command) openCore(ctx context.Context) error {
 	db, err := persistence.Open(ctx, persistence.DefaultPath(c.Settings.Paths.Root))
 	if err != nil {
 		return fmt.Errorf("open slack db: %w", err)
+	}
+	if _, err := persistence.NewSessionRepository(db).PurgeInactiveBefore(ctx, time.Now().UTC().Add(-agentchannel.ChannelRetention)); err != nil {
+		_ = db.Close()
+		return fmt.Errorf("purge expired channel sessions: %w", err)
 	}
 	projects := c.Projects
 	if projects == nil {

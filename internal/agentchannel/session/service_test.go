@@ -88,6 +88,8 @@ func TestResolveOrCreateByExternalKeyReusesChannelSession(t *testing.T) {
 		ExternalChannelID:   "C1",
 		ExternalThreadID:    "1700000000.000100",
 		ExternalUserID:      "U1",
+		ActorID:             "actor-1",
+		ActorKind:           "user",
 	}
 	first, err := svc.ResolveOrCreateByExternalKey(context.Background(), input)
 	if err != nil {
@@ -100,7 +102,7 @@ func TestResolveOrCreateByExternalKeyReusesChannelSession(t *testing.T) {
 	if second.ID != first.ID {
 		t.Fatalf("expected session reuse, first=%s second=%s", first.ID, second.ID)
 	}
-	if second.Source != "slack" || second.ExternalWorkspaceID != "T1" || second.ExternalChannelID != "C1" {
+	if second.Source != "slack" || second.ExternalWorkspaceID != "T1" || second.ExternalChannelID != "C1" || second.ActorID != "actor-1" || second.ActorKind != "user" {
 		t.Fatalf("external identity was not persisted: %+v", second)
 	}
 }

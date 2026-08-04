@@ -13,7 +13,6 @@ Esta é a única ordem canônica de entrega. “Plataforma” é o substrato de 
 
 
 
-10. [Observabilidade, avaliação e roteamento](maestro-harness/06-observabilidade-avaliacao-e-roteamento.md) — corpus, replay, scorecards, shadow mode e automação limitada.
 11. [Canais, API e experiência multiprojeto](platform/05-canais-e-experiencia-multiprojeto.md) — CLI, Web, Slack, API/SDK e dashboards sobre contratos estabilizados.
 
 Após a fase 3, a implementação da fase 8 pode ser adiantada em paralelo, desde que não promova skills nem altere contexto autorizado antes da fase 6. O caminho principal continua a sequência acima; a paralelização não muda suas dependências.

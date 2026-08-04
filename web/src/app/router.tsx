@@ -1,5 +1,6 @@
 import { DashboardView } from "@/features/dashboard/dashboard-view";
 import { DiagnosticsView } from "@/features/diagnostics/diagnostics-view";
+import { ObjectivesView } from "@/features/objective/objectives-view";
 import { ProjectView } from "@/features/project/project-view";
 import { SessionView } from "@/features/session/session-view";
 import { SettingsView } from "@/features/settings/settings-view";
@@ -16,6 +17,7 @@ export function Router() {
 					<Route path="projects/:name" element={<ProjectView />} />
 					<Route path="sessions/:id" element={<SessionView />} />
 					<Route path="dashboard" element={<DashboardView />} />
+					<Route path="objectives" element={<ObjectivesView />} />
 					<Route path="workflow" element={<WorkflowView />} />
 					<Route path="diagnostics" element={<DiagnosticsView />} />
 					<Route path="settings" element={<SettingsView />} />

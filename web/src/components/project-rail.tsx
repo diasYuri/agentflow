@@ -11,6 +11,7 @@ import {
 	Bot,
 	ChevronDown,
 	ChevronRight,
+	ClipboardList,
 	Folder,
 	MessageSquare,
 	Plus,
@@ -109,6 +110,13 @@ export function ProjectRail() {
 					<Search className="size-4" />
 					Search
 				</button>
+				<Link
+					to="/objectives"
+					className="flex items-center gap-3 rounded-xl px-3 py-2 text-[15px] transition-colors hover:bg-white/7"
+				>
+					<ClipboardList className="size-4" />
+					Objectives
+				</Link>
 				<Link
 					to="/dashboard"
 					className="flex items-center gap-3 rounded-xl px-3 py-2 text-[15px] transition-colors hover:bg-white/7"

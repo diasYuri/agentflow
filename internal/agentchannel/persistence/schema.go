@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     external_channel_id TEXT,
     external_thread_id TEXT,
     external_user_id TEXT,
+    actor_id TEXT,
+    actor_kind TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     last_message_at TEXT,

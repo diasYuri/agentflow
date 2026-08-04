@@ -77,6 +77,8 @@ type Session struct {
 	ExternalChannelID   string         `json:"external_channel_id,omitempty"`
 	ExternalThreadID    string         `json:"external_thread_id,omitempty"`
 	ExternalUserID      string         `json:"external_user_id,omitempty"`
+	ActorID             string         `json:"actor_id,omitempty"`
+	ActorKind           string         `json:"actor_kind,omitempty"`
 	CreatedAt           time.Time      `json:"created_at"`
 	UpdatedAt           time.Time      `json:"updated_at"`
 	LastMessageAt       time.Time      `json:"last_message_at,omitempty"`

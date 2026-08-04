@@ -53,10 +53,10 @@ func (r *SessionRepository) Create(ctx context.Context, session Session) (Sessio
 	_, err = r.db.ExecContext(ctx, `
 INSERT INTO sessions (
     id, workspace_id, project_id, project_name, project_path, title, status, provider, model,
-    source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id,
+    source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id, actor_id, actor_kind,
     created_at, updated_at, last_message_at, metadata
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session.ID,
 		session.WorkspaceID,
 		nullableString(session.ProjectID),
@@ -72,6 +72,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		nullableString(session.ExternalChannelID),
 		nullableString(session.ExternalThreadID),
 		nullableString(session.ExternalUserID),
+		nullableString(session.ActorID),
+		nullableString(session.ActorKind),
 		session.CreatedAt.Format(time.RFC3339Nano),
 		session.UpdatedAt.Format(time.RFC3339Nano),
 		nullableTime(session.LastMessageAt),
@@ -213,11 +215,37 @@ func (r *SessionRepository) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func (r *SessionRepository) PurgeInactiveBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	value := cutoff.UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM frontend_events WHERE session_id IN (SELECT id FROM sessions WHERE COALESCE(last_message_at, updated_at, created_at) < ?)`, value); err != nil {
+		return 0, err
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE COALESCE(last_message_at, updated_at, created_at) < ?`, value)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM payload_store
+WHERE NOT EXISTS (SELECT 1 FROM messages WHERE messages.payload_ref = payload_store.id)
+  AND NOT EXISTS (SELECT 1 FROM tool_calls WHERE tool_calls.request_ref = payload_store.id OR tool_calls.response_ref = payload_store.id)
+  AND NOT EXISTS (SELECT 1 FROM frontend_events WHERE frontend_events.payload_ref = payload_store.id)`); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 func scanSession(scanner rowScanner) (Session, error) {
 	var (
 		session Session
 		projectID, projectName, projectPath, title, provider, model, source, externalKey,
-		externalWorkspaceID, externalChannelID, externalThreadID, externalUserID,
+		externalWorkspaceID, externalChannelID, externalThreadID, externalUserID, actorID, actorKind,
 		lastMessageAt, metaStr sql.NullString
 		createdAt, updatedAt string
 	)
@@ -237,6 +265,8 @@ func scanSession(scanner rowScanner) (Session, error) {
 		&externalChannelID,
 		&externalThreadID,
 		&externalUserID,
+		&actorID,
+		&actorKind,
 		&createdAt,
 		&updatedAt,
 		&lastMessageAt,
@@ -289,6 +319,12 @@ func scanSession(scanner rowScanner) (Session, error) {
 	if externalUserID.Valid {
 		session.ExternalUserID = externalUserID.String
 	}
+	if actorID.Valid {
+		session.ActorID = actorID.String
+	}
+	if actorKind.Valid {
+		session.ActorKind = actorKind.String
+	}
 	t, err := time.Parse(time.RFC3339Nano, createdAt)
 	if err != nil {
 		return Session{}, fmt.Errorf("parse created_at: %w", err)
@@ -322,7 +358,7 @@ type rowScanner interface {
 
 const sessionColumns = `
 id, workspace_id, project_id, project_name, project_path, title, status, provider, model,
-source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id,
+source, external_key, external_workspace_id, external_channel_id, external_thread_id, external_user_id, actor_id, actor_kind,
 created_at, updated_at, last_message_at, metadata`
 
 func encodeMetadata(meta map[string]any) (any, error) {

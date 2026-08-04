@@ -21,6 +21,8 @@ import (
 	"github.com/diasYuri/agentflow/internal/agentchannel/session"
 	"github.com/diasYuri/agentflow/internal/app"
 	workspaceapp "github.com/diasYuri/agentflow/internal/app/workspace"
+	corechannel "github.com/diasYuri/agentflow/internal/core/channel"
+	coremaestro "github.com/diasYuri/agentflow/internal/core/maestro"
 	"github.com/diasYuri/agentflow/internal/core/workflow"
 	coreworkspace "github.com/diasYuri/agentflow/internal/core/workspace"
 	"github.com/diasYuri/agentflow/internal/daemon"
@@ -44,6 +46,7 @@ type Service struct {
 	ChatAgent             agentchannel.ChatAgent
 	ChatAgentTimeout      time.Duration
 	ChatAgentHistoryLimit int
+	ChannelV2             ChannelV2Client
 }
 
 // Options bundles dependencies for NewService.
@@ -60,6 +63,18 @@ type Options struct {
 	ChatAgent             agentchannel.ChatAgent
 	ChatAgentTimeout      time.Duration
 	ChatAgentHistoryLimit int
+	ChannelV2             ChannelV2Client
+}
+
+type ChannelV2Client interface {
+	CreateObjectiveV2(context.Context, daemon.CreateObjectiveV2Request) (coremaestro.Objective, error)
+	ListObjectivesV2(context.Context, daemon.ChannelCommand, string, int) ([]coremaestro.Objective, string, error)
+	GetObjectiveV2(context.Context, daemon.ChannelCommand, string) (coremaestro.Objective, error)
+	ObjectiveActionV2(context.Context, daemon.ChannelCommand, string, string) (coremaestro.Objective, error)
+	GetPlanV2(context.Context, daemon.ChannelCommand, string) (coremaestro.Plan, error)
+	CreateChannelMappingV2(context.Context, corechannel.IdentityMapping) (corechannel.IdentityMapping, error)
+	ListChannelMappingsV2(context.Context, string) ([]corechannel.IdentityMapping, error)
+	RevokeChannelMappingV2(context.Context, string) error
 }
 
 type projectAdder interface {
@@ -176,6 +191,7 @@ func NewService(opts Options) (*Service, error) {
 		ChatAgent:             opts.ChatAgent,
 		ChatAgentTimeout:      opts.ChatAgentTimeout,
 		ChatAgentHistoryLimit: opts.ChatAgentHistoryLimit,
+		ChannelV2:             opts.ChannelV2,
 	}, nil
 }
 
@@ -196,6 +212,11 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/tool-calls/", s.handleToolCallChild)
 	mux.HandleFunc("/api/v1/diagnostics", s.handleRecentDiagnostics)
 	mux.HandleFunc("/api/v1/stream", s.handleGlobalStream)
+	mux.HandleFunc("/api/v2/objectives", s.handleV2Objectives)
+	mux.HandleFunc("/api/v2/objectives/", s.handleV2Objective)
+	mux.HandleFunc("/api/v2/plans/", s.handleV2Plan)
+	mux.HandleFunc("/api/v2/channel/mappings", s.handleV2Mappings)
+	mux.HandleFunc("/api/v2/channel/mappings/", s.handleV2Mapping)
 }
 
 // Close releases dependencies that the service owns.

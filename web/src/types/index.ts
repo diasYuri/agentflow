@@ -10,6 +10,17 @@ export interface Workspace {
 	name: string;
 }
 
+export interface Objective {
+	id: string;
+	scope: { workspace_id: string; project_id?: string; project_name?: string };
+	actor: { id: string; kind: string; display_name?: string };
+	intent: string;
+	status: string;
+	plan_id?: string;
+	created_at: string;
+	updated_at: string;
+}
+
 export interface PickFolderResponse {
 	name: string;
 	path: string;
