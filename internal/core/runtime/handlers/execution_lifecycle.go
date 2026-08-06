@@ -48,6 +48,12 @@ func (e *Executor) resume(ctx context.Context, req ExecutionRequest) (Result, er
 	state.onProviderDeath = e.svc.OnProviderDeath
 	state.onProviderSuccess = e.svc.OnProviderSuccess
 	state.restoreMetrics(checkpoint.Metrics)
+	state.agentSessionsMu.Lock()
+	for key, session := range checkpoint.AgentSessions {
+		session.Metadata = nil
+		state.agentSessions[key] = session
+	}
+	state.agentSessionsMu.Unlock()
 	if checkpoint.Workflow.Worktree.Enabled {
 		if err := e.restoreWorktree(ctx, state, checkpoint); err != nil {
 			return Result{}, err

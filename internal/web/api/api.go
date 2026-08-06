@@ -74,6 +74,7 @@ type ChannelV2Client interface {
 	GetPlanV2(context.Context, daemon.ChannelCommand, string) (coremaestro.Plan, error)
 	CreateChannelMappingV2(context.Context, corechannel.IdentityMapping) (corechannel.IdentityMapping, error)
 	ListChannelMappingsV2(context.Context, string) ([]corechannel.IdentityMapping, error)
+	ResolveChannelMappingV2(context.Context, string, string, string) (corechannel.IdentityMapping, error)
 	RevokeChannelMappingV2(context.Context, string) error
 }
 

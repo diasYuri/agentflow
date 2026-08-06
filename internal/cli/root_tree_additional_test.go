@@ -99,7 +99,7 @@ func TestDaemonStartCommandErrorAndPollingBranches(t *testing.T) {
 
 		binDir := t.TempDir()
 		binPath := filepath.Join(binDir, "agentflowd")
-		if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		if err := os.WriteFile(binPath, []byte("#!/bin/sh\nsleep 1\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("AGENTFLOWD_PATH", binPath)
@@ -201,7 +201,7 @@ func TestDaemonStartCommandErrorAndPollingBranches(t *testing.T) {
 		}
 	})
 
-	t.Run("falls back to starting output", func(t *testing.T) {
+	t.Run("fails when the daemon exits before readiness", func(t *testing.T) {
 		homeDir := t.TempDir()
 		t.Setenv("HOME", homeDir)
 
@@ -227,11 +227,8 @@ func TestDaemonStartCommandErrorAndPollingBranches(t *testing.T) {
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
 
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("unexpected daemon start error: %v\n%s", err, out.String())
-		}
-		if !strings.Contains(out.String(), "agentflowd starting") {
-			t.Fatalf("expected fallback output, got %q", out.String())
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "exited before becoming ready") {
+			t.Fatalf("expected readiness error, got %v", err)
 		}
 	})
 }

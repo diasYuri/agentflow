@@ -40,6 +40,9 @@ func (p *Provider) Run(ctx context.Context, req ports.AgentRequest) (ports.Agent
 	if result, ok := p.Responses[req.NodeID]; ok {
 		return result, nil
 	}
+	if result, ok := p.Responses[req.Provider]; ok {
+		return result, nil
+	}
 	text := req.Prompt
 	if text == "" {
 		text = fmt.Sprintf("fake response for %s", req.NodeID)
@@ -56,9 +59,9 @@ func (p *Provider) RunWithHandle(ctx context.Context, req ports.AgentRequest) (p
 
 type portsNopHandle struct{}
 
-func (portsNopHandle) PID() int                 { return 0 }
-func (portsNopHandle) Alive() error             { return nil }
-func (portsNopHandle) StartedAt() time.Time     { return time.Time{} }
+func (portsNopHandle) PID() int             { return 0 }
+func (portsNopHandle) Alive() error         { return nil }
+func (portsNopHandle) StartedAt() time.Time { return time.Time{} }
 
 var _ ports.AgentProviderWithHandle = (*Provider)(nil)
 var _ ports.AgentProviderWithHealth = (*Provider)(nil)

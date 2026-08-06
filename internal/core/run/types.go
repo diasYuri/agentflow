@@ -324,20 +324,28 @@ type Artifact struct {
 }
 
 type Checkpoint struct {
-	RunID        string                `json:"run_id"`
-	Workflow     workflow.WorkflowSpec `json:"workflow"`
-	WorkflowPath string                `json:"workflow_path"`
-	Status       RunStatus             `json:"status"`
-	Reason       PauseReason           `json:"reason,omitempty"`
-	Cursor       int                   `json:"cursor"`
-	RetryNodeID  string                `json:"retry_node_id,omitempty"`
-	Inputs       map[string]any        `json:"inputs,omitempty"`
-	StartedAt    time.Time             `json:"started_at"`
-	Tag          string                `json:"tag,omitempty"`
-	UpdatedAt    time.Time             `json:"updated_at"`
-	Metrics      CheckpointMetrics     `json:"metrics"`
-	Nodes        map[string]NodeResult `json:"nodes,omitempty"`
-	Worktree     *WorktreeCheckpoint   `json:"worktree,omitempty"`
-	Approval     *ApprovalCheckpoint   `json:"approval,omitempty"`
-	Workspace    coreworkspace.Context `json:"workspace"`
+	RunID         string                  `json:"run_id"`
+	Workflow      workflow.WorkflowSpec   `json:"workflow"`
+	WorkflowPath  string                  `json:"workflow_path"`
+	Status        RunStatus               `json:"status"`
+	Reason        PauseReason             `json:"reason,omitempty"`
+	Cursor        int                     `json:"cursor"`
+	RetryNodeID   string                  `json:"retry_node_id,omitempty"`
+	Inputs        map[string]any          `json:"inputs,omitempty"`
+	StartedAt     time.Time               `json:"started_at"`
+	Tag           string                  `json:"tag,omitempty"`
+	UpdatedAt     time.Time               `json:"updated_at"`
+	Metrics       CheckpointMetrics       `json:"metrics"`
+	Nodes         map[string]NodeResult   `json:"nodes,omitempty"`
+	AgentSessions map[string]AgentSession `json:"agent_sessions,omitempty"`
+	Worktree      *WorktreeCheckpoint     `json:"worktree,omitempty"`
+	Approval      *ApprovalCheckpoint     `json:"approval,omitempty"`
+	Workspace     coreworkspace.Context   `json:"workspace"`
+}
+
+type AgentSession struct {
+	ID       string         `json:"id"`
+	Provider string         `json:"provider,omitempty"`
+	Token    string         `json:"token,omitempty"`
+	Metadata map[string]any `json:"metadata,omitempty"`
 }

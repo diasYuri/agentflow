@@ -406,14 +406,34 @@ func (c *Client) do(ctx context.Context, method string, path string, body any, o
 	if resp.StatusCode >= 400 {
 		var payload map[string]string
 		if err := json.Unmarshal(data, &payload); err == nil && payload["error"] != "" {
-			return errors.New(payload["error"])
+			return &HTTPStatusError{StatusCode: resp.StatusCode, Message: payload["error"]}
 		}
-		return fmt.Errorf("agentflowd returned %s", resp.Status)
+		return &HTTPStatusError{StatusCode: resp.StatusCode, Message: fmt.Sprintf("agentflowd returned %s", resp.Status)}
 	}
 	if out == nil {
 		return nil
 	}
 	return json.Unmarshal(data, out)
+}
+
+type HTTPStatusError struct {
+	StatusCode int
+	Message    string
+}
+
+func (e *HTTPStatusError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Message
+}
+
+func HTTPStatus(err error) int {
+	var statusErr *HTTPStatusError
+	if errors.As(err, &statusErr) && statusErr.StatusCode > 0 {
+		return statusErr.StatusCode
+	}
+	return 0
 }
 
 type daemonUnavailableError struct {

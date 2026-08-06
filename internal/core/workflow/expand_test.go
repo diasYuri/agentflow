@@ -90,6 +90,72 @@ func TestExpandMacrosMultiNodeStep(t *testing.T) {
 	}
 }
 
+func TestExpandMacrosAddsCallerDependenciesToStepRoots(t *testing.T) {
+	spec := &WorkflowSpec{
+		Version: WorkflowVersion2,
+		Steps: map[string]ReusableStepSpec{
+			"deployment": {Nodes: []NodeSpec{
+				{ID: "build", Kind: NodeKindNoop},
+				{ID: "lint", Kind: NodeKindNoop},
+				{ID: "deploy", Kind: NodeKindNoop, DependsOn: []string{"build", "external"}},
+			}},
+		},
+		Nodes: []NodeSpec{
+			{ID: "prepare", Kind: NodeKindNoop},
+			{ID: "external", Kind: NodeKindNoop},
+			{ID: "release", Ref: "deployment", DependsOn: []string{"prepare"}},
+		},
+	}
+	if err := ExpandMacros(spec); err != nil {
+		t.Fatal(err)
+	}
+	build, ok := nodeByID(spec.Nodes, "release-build")
+	if !ok || !sameStrings(build.DependsOn, []string{"prepare"}) {
+		t.Fatalf("build dependencies = %#v, want [prepare]", build.DependsOn)
+	}
+	lint, ok := nodeByID(spec.Nodes, "release-lint")
+	if !ok || !sameStrings(lint.DependsOn, []string{"prepare"}) {
+		t.Fatalf("lint dependencies = %#v, want [prepare]", lint.DependsOn)
+	}
+	deploy, ok := nodeByID(spec.Nodes, "release-deploy")
+	if !ok || !sameStrings(deploy.DependsOn, []string{"release-build", "external"}) {
+		t.Fatalf("deploy dependencies = %#v, want [release-build external]", deploy.DependsOn)
+	}
+}
+
+func TestExpandMacrosPreservesNestedStepCallerDependencies(t *testing.T) {
+	spec := &WorkflowSpec{
+		Version: WorkflowVersion2,
+		Steps: map[string]ReusableStepSpec{
+			"inner": {Nodes: []NodeSpec{{ID: "work", Kind: NodeKindNoop}}},
+			"outer": {Nodes: []NodeSpec{{ID: "invoke", Ref: "inner"}}},
+		},
+		Nodes: []NodeSpec{
+			{ID: "prepare", Kind: NodeKindNoop},
+			{ID: "deploy", Ref: "outer", DependsOn: []string{"prepare"}},
+		},
+	}
+	if err := ExpandMacros(spec); err != nil {
+		t.Fatal(err)
+	}
+	work, ok := nodeByID(spec.Nodes, "deploy")
+	if !ok || !sameStrings(work.DependsOn, []string{"prepare"}) {
+		t.Fatalf("nested step dependencies = %#v, want [prepare]", work.DependsOn)
+	}
+}
+
+func TestExpandMacrosRejectsUnsupportedStepCallerOptions(t *testing.T) {
+	spec := &WorkflowSpec{
+		Version: WorkflowVersion2,
+		Steps:   map[string]ReusableStepSpec{"step": {Nodes: []NodeSpec{{ID: "work", Kind: NodeKindNoop}}}},
+		Nodes:   []NodeSpec{{ID: "call", Ref: "step", Timeout: 1}},
+	}
+	err := ExpandMacros(spec)
+	if err == nil || !strings.Contains(err.Error(), "may only set id, ref, params, and depends_on") {
+		t.Fatalf("expected unsupported caller option error, got %v", err)
+	}
+}
+
 func TestExpandMacrosRequiresIDForMultiNode(t *testing.T) {
 	spec := &WorkflowSpec{
 		Version: WorkflowVersion2,
@@ -210,4 +276,16 @@ func nodeByID(nodes []NodeSpec, id string) (NodeSpec, bool) {
 		}
 	}
 	return NodeSpec{}, false
+}
+
+func sameStrings(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
 }

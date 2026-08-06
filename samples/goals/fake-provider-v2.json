@@ -1,0 +1,8 @@
+{
+  "goal-resolver": {
+    "text": "<refined>{\"title\":\"Fake V2 goal\",\"slug\":\"fake-v2-goal\",\"scope\":\"Print a deterministic message\",\"acceptance_criteria\":[\"message is printed\"]}</refined>"
+  },
+  "goal-generator": {
+    "text": "{\"version\":\"2\",\"name\":\"fake-v2-goal\",\"nodes\":[{\"id\":\"message\",\"kind\":\"bash\",\"command\":\"echo fake-v2-goal\"}]}"
+  }
+}

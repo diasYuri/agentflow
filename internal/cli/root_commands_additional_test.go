@@ -630,7 +630,7 @@ func TestProjectValidateGraphAndDryRunCommandsCoverErrorBranches(t *testing.T) {
 			defer func() { newDaemonClient = oldClient }()
 			binDir := t.TempDir()
 			binPath := filepath.Join(binDir, "agentflowd")
-			if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			if err := os.WriteFile(binPath, []byte("#!/bin/sh\nsleep 1\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("AGENTFLOWD_PATH", binPath)

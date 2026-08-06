@@ -1,0 +1,21 @@
+version: "2"
+name: v2-steps-dependencies
+
+steps:
+  deployment:
+    nodes:
+      - id: build
+        kind: bash
+        command: "echo build"
+      - id: deploy
+        kind: bash
+        command: "echo deploy"
+        depends_on: [build]
+
+nodes:
+  - id: prepare
+    kind: bash
+    command: "echo prepare"
+  - id: release
+    ref: deployment
+    depends_on: [prepare]

@@ -248,6 +248,9 @@ func runClaudeStream(
 	}
 
 	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return agentv2.Result{}, sessionToken, ports.NewProviderError(ports.ProviderErrorCancelled, "claude", ctx.Err())
+	}
 	if waitErr != nil {
 		pe := ports.NewProviderError(ports.ProviderErrorProcessExited, "claude", fmt.Errorf("run claude: %w", waitErr))
 		pe.Stderr = truncateOutput(stderrBuf.String())
@@ -375,3 +378,5 @@ func firstNonEmpty(values ...string) string {
 }
 
 var _ agentv2.Provider = (*Provider)(nil)
+
+func (*Provider) CanResumeV2() bool { return true }

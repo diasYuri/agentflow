@@ -5,10 +5,32 @@ import (
 	"testing"
 
 	"github.com/diasYuri/agentflow/internal/agentv2"
+	"github.com/diasYuri/agentflow/internal/core/ports"
 )
 
 type collectingSink struct {
 	events []agentv2.Event
+}
+
+func TestRunV2PreservesV1FakeResultContract(t *testing.T) {
+	p := New()
+	p.Responses["node-1"] = ports.AgentResult{Text: "configured", JSON: map[string]any{"ok": true}, Usage: &ports.Usage{TotalTokens: 3}}
+	result, err := p.RunV2(context.Background(), agentv2.Request{Provider: "fake", NodeID: "node-1", Prompt: "ignored"}, agentv2.NoopSink{})
+	if err != nil {
+		t.Fatalf("RunV2() error = %v", err)
+	}
+	if result.Text != "configured" || result.JSON.(map[string]any)["ok"] != true || result.Usage.TotalTokens != 3 {
+		t.Fatalf("result = %#v", result)
+	}
+}
+
+func TestRunUsesProviderResponseWhenNodeIDIsEmpty(t *testing.T) {
+	p := New()
+	p.Responses["goal-resolver"] = ports.AgentResult{Text: "refined"}
+	result, err := p.Run(context.Background(), ports.AgentRequest{Provider: "goal-resolver"})
+	if err != nil || result.Text != "refined" {
+		t.Fatalf("result=%#v err=%v", result, err)
+	}
 }
 
 func (s *collectingSink) Emit(_ context.Context, event agentv2.Event) error {

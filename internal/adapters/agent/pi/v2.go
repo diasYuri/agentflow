@@ -60,6 +60,15 @@ func (p *Provider) RunV2(ctx context.Context, req agentv2.Request, sink agentv2.
 
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
+	go func() {
+		select {
+		case <-ctx.Done():
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+		case <-done:
+		}
+	}()
 
 	session := &rpcSession{
 		stdin:    stdin,
@@ -126,7 +135,7 @@ func (p *Provider) RunV2(ctx context.Context, req agentv2.Request, sink agentv2.
 			if agentv2.IsRetryable(err) && attempt < maxRetries {
 				continue
 			}
-			return agentv2.Result{}, err
+			return agentv2.Result{}, wrapRPCCancel(ctx, err, "run pi agent")
 		}
 		if strings.TrimSpace(text) == "" && session.lastAgentError != "" {
 			err := errors.New(session.lastAgentError)

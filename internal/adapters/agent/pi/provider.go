@@ -354,7 +354,9 @@ func (s *rpcSession) processEvent(msg *rpcMessage, raw []byte) error {
 	if errMsg := extractAgentError(msg); errMsg != "" {
 		s.lastAgentError = errMsg
 	}
-	if sid := extractSessionID(msg); sid != "" {
+	if sid := stringFieldFromRaw(raw, "session_id", "sessionId", "sessionID"); sid != "" {
+		s.sessionID = sid
+	} else if sid := extractSessionID(msg); sid != "" {
 		s.sessionID = sid
 	}
 	if s.sink != nil {

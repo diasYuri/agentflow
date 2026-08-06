@@ -24,7 +24,7 @@ type WorkflowSpec struct {
 	Nodes       []NodeSpec            `json:"nodes" yaml:"nodes"`
 	Worktree    WorktreeSpec          `json:"worktree,omitempty" yaml:"worktree"`
 
-	// V2 fields (modeled, not yet executed). The YAML tags
+	// V2 fields. The YAML tags
 	// use `omitempty` so a v1 spec — even one that the
 	// orchestrator LLM mistakenly populated with empty
 	// collections like `imports: []` — round-trips through
@@ -209,7 +209,7 @@ type NodeSpec struct {
 	With      map[string]any `json:"with,omitempty" yaml:"with"`
 	Nodes     []NodeSpec     `json:"nodes,omitempty" yaml:"nodes"`
 
-	// V2 fields (modeled, not yet executed). The YAML tags
+	// V2 fields. The YAML tags
 	// use `omitempty` because the YAML loader round-trip
 	// (`MarshalYAML` → `yaml.Decode`) does not honor
 	// `json:",omitempty"` for map fields. Without the

@@ -206,5 +206,9 @@ func writeChannelError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "channel command is not authorized")
 		return
 	}
+	if errors.Is(err, coremaestro.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "resource not found")
+		return
+	}
 	writeError(w, http.StatusBadRequest, err.Error())
 }

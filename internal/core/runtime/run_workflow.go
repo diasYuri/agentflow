@@ -17,6 +17,7 @@ type RunWorkflowUseCase struct {
 	Runs       coreports.RunRepository
 	Events     coreports.EventSink
 	Agents     coreports.AgentProviderRegistry
+	AgentV2    coreports.AgentV2ProviderRegistry
 	Shell      coreports.ShellRunner
 	Extensions coreports.ExtensionRunner
 	Worktrees  coreports.WorktreeProviderRegistry
@@ -143,6 +144,7 @@ func (uc *RunWorkflowUseCase) services() handlers.Services {
 		Runs:       uc.Runs,
 		Events:     uc.Events,
 		Agents:     uc.Agents,
+		AgentV2:    uc.AgentV2,
 		Shell:      uc.Shell,
 		Extensions: uc.Extensions,
 		Worktrees:  uc.Worktrees,

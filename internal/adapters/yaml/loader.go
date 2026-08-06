@@ -26,7 +26,7 @@ type rawWorkflowSpec struct {
 	Worktree         yaml.Node                      `yaml:"worktree"`
 	WorktreeProvider string                         `yaml:"worktree-provider"`
 
-	// V2 fields (modeled, not yet executed)
+	// V2 fields
 	Imports []workflow.ImportSpec                `yaml:"imports"`
 	Outputs map[string]workflow.OutputSpec       `yaml:"outputs"`
 	Hooks   []workflow.HookSpec                  `yaml:"hooks"`

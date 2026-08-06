@@ -89,6 +89,9 @@ func (e *Executor) executeNodes(ctx context.Context, state *ExecutionState, plan
 		}
 		result := e.executeNode(ctx, state, node)
 		e.recordNode(ctx, state, node, result)
+		if state.root().pauseOnUnhealthyNode == nodeID {
+			return e.pauseOnUnhealthyProvider(ctx, state, pc, nodeID)
+		}
 		if state.pause != nil && state.pause.Requested() {
 			return e.pauseManual(ctx, state, pc)
 		}
@@ -132,6 +135,17 @@ func (e *Executor) pauseOnFailure(ctx context.Context, state *ExecutionState, cu
 	root.pauseReason = corerun.PauseReasonPauseWhenFail
 	_ = e.emitState(ctx, state, corerun.Event{Type: "run.pausing", NodeID: nodeID, Data: map[string]any{"reason": corerun.PauseReasonPauseWhenFail}})
 	if err := e.saveCheckpoint(ctx, state, true, cursor, nodeID, corerun.PauseReasonPauseWhenFail); err != nil {
+		return err
+	}
+	return errRunPaused
+}
+
+func (e *Executor) pauseOnUnhealthyProvider(ctx context.Context, state *ExecutionState, cursor int, nodeID string) error {
+	root := state.root()
+	root.pauseReason = corerun.PauseReasonUnhealthyProvider
+	root.pauseOnUnhealthyNode = ""
+	_ = e.emitState(ctx, state, corerun.Event{Type: "run.pausing", NodeID: nodeID, Data: map[string]any{"reason": corerun.PauseReasonUnhealthyProvider}})
+	if err := e.saveCheckpoint(ctx, state, true, cursor, nodeID, corerun.PauseReasonUnhealthyProvider); err != nil {
 		return err
 	}
 	return errRunPaused

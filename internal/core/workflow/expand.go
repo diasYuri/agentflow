@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 )
 
@@ -56,6 +57,9 @@ func expandNodes(nodes []NodeSpec, steps map[string]ReusableStepSpec, expanding 
 }
 
 func expandStep(step ReusableStepSpec, caller NodeSpec, steps map[string]ReusableStepSpec, expanding map[string]struct{}) ([]NodeSpec, error) {
+	if err := validateStepCaller(caller); err != nil {
+		return nil, err
+	}
 	if len(step.Nodes) == 0 {
 		return nil, fmt.Errorf("step %q defines no nodes", caller.Ref)
 	}
@@ -84,6 +88,10 @@ func expandStep(step ReusableStepSpec, caller NodeSpec, steps map[string]Reusabl
 		return nil, fmt.Errorf("node using step %q must have an id because the step produces multiple nodes", caller.Ref)
 	}
 
+	stepNodeIDs := make(map[string]struct{}, len(step.Nodes))
+	for _, node := range step.Nodes {
+		stepNodeIDs[node.ID] = struct{}{}
+	}
 	expanded := make([]NodeSpec, len(step.Nodes))
 	for i, n := range step.Nodes {
 		clone := cloneNode(n)
@@ -91,7 +99,9 @@ func expandStep(step ReusableStepSpec, caller NodeSpec, steps map[string]Reusabl
 		if len(step.Nodes) > 1 {
 			clone.ID = prefix + "-" + clone.ID
 			for j, dep := range clone.DependsOn {
-				clone.DependsOn[j] = prefix + "-" + dep
+				if _, internal := stepNodeIDs[dep]; internal {
+					clone.DependsOn[j] = prefix + "-" + dep
+				}
 			}
 			if clone.GoToIf != nil {
 				clone.GoToIf.Target = prefix + "-" + clone.GoToIf.Target
@@ -102,7 +112,60 @@ func expandStep(step ReusableStepSpec, caller NodeSpec, steps map[string]Reusabl
 		expanded[i] = clone
 	}
 
-	return expandNodes(expanded, steps, expanding)
+	expanded, err := expandNodes(expanded, steps, expanding)
+	if err != nil {
+		return nil, err
+	}
+	return addStepCallerDependencies(expanded, caller.DependsOn), nil
+}
+
+func addStepCallerDependencies(nodes []NodeSpec, dependencies []string) []NodeSpec {
+	if len(nodes) == 0 || len(dependencies) == 0 {
+		return nodes
+	}
+	ids := make(map[string]struct{}, len(nodes))
+	for _, node := range nodes {
+		ids[node.ID] = struct{}{}
+	}
+	for i := range nodes {
+		root := true
+		for _, dep := range nodes[i].DependsOn {
+			if _, internal := ids[dep]; internal {
+				root = false
+				break
+			}
+		}
+		if root {
+			nodes[i].DependsOn = appendUnique(nodes[i].DependsOn, dependencies)
+		}
+	}
+	return nodes
+}
+
+func appendUnique(existing []string, additions []string) []string {
+	seen := make(map[string]struct{}, len(existing)+len(additions))
+	result := make([]string, 0, len(existing)+len(additions))
+	for _, value := range existing {
+		if _, ok := seen[value]; !ok {
+			seen[value] = struct{}{}
+			result = append(result, value)
+		}
+	}
+	for _, value := range additions {
+		if _, ok := seen[value]; !ok {
+			seen[value] = struct{}{}
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func validateStepCaller(node NodeSpec) error {
+	allowed := NodeSpec{ID: node.ID, Ref: node.Ref, Params: node.Params, DependsOn: node.DependsOn}
+	if reflect.DeepEqual(node, allowed) {
+		return nil
+	}
+	return fmt.Errorf("node using step %q may only set id, ref, params, and depends_on", node.Ref)
 }
 
 func substituteParamsInNode(node NodeSpec, params map[string]string) NodeSpec {

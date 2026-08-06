@@ -66,6 +66,8 @@ func newDaemonStartCommand(opts *options) *cobra.Command {
 				return err
 			}
 			_ = logFile.Close()
+			exited := make(chan error, 1)
+			go func() { exited <- proc.Wait() }()
 			deadline := time.Now().Add(3 * time.Second)
 			for time.Now().Before(deadline) {
 				status, err := client.Status(cmd.Context())
@@ -80,17 +82,18 @@ func newDaemonStartCommand(opts *options) *cobra.Command {
 					))
 					return nil
 				}
-				time.Sleep(100 * time.Millisecond)
+				select {
+				case err := <-exited:
+					return fmt.Errorf("agentflowd exited before becoming ready (log: %s): %w", cfg.LogPath, processExitError(err))
+				case <-time.After(100 * time.Millisecond):
+				}
 			}
-			f := newCLIFormat(isInteractiveWriter(cmd.OutOrStdout()))
-			fmt.Fprintln(cmd.OutOrStdout(), f.block(
-				f.title("agentflowd starting"),
-				f.keyValueLines([][2]string{
-					{"pid", fmt.Sprint(proc.Process.Pid)},
-					{"socket", cfg.SocketPath},
-				}),
-			))
-			return nil
+			select {
+			case err := <-exited:
+				return fmt.Errorf("agentflowd exited before becoming ready (log: %s): %w", cfg.LogPath, processExitError(err))
+			default:
+				return fmt.Errorf("agentflowd did not become ready within 3s (pid: %d, socket: %s, log: %s)", proc.Process.Pid, cfg.SocketPath, cfg.LogPath)
+			}
 		},
 	}
 	cmd.Flags().StringVar(&opts.codexPath, "codex-path", "", "path to codex binary for daemon workflow runs")
@@ -99,6 +102,13 @@ func newDaemonStartCommand(opts *options) *cobra.Command {
 	cmd.Flags().StringVar(&opts.opencodePath, "opencode-path", "", "path to opencode binary for daemon workflow runs")
 	cmd.Flags().StringVar(&opts.fakeProviderPath, "fake-provider-path", "", "path to fake provider responses JSON for daemon workflow runs")
 	return cmd
+}
+
+func processExitError(err error) error {
+	if err == nil {
+		return fmt.Errorf("process exited successfully")
+	}
+	return err
 }
 
 func newDaemonStopCommand() *cobra.Command {

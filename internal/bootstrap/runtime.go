@@ -92,19 +92,6 @@ func agentProviders(opts RuntimeOptions) map[string]ports.AgentProvider {
 	return providers
 }
 
-// AgentV2Providers returns the v2 (agentv2.Provider) implementations
-// of each adapter, keyed by the same names used by agentProviders.
-// These power callers that need session resume, typed events, and
-// structured retries — currently the `agentflow goal` orchestrator,
-// which runs multi-turn conversations against a single provider. The
-// runtime executor still uses the v1 path, so this map is only
-// consulted by callers that opt into v2 directly.
-//
-// The fake provider is included when its path is non-empty and its
-// v2 surface is non-nil. The fake adapter is unique among v2
-// providers in that it does NOT reuse a single *Provider struct for
-// v1/v2 — it exposes two parallel types. We bridge them here by
-// returning the v2 Provider directly.
 func AgentV2Providers(opts RuntimeOptions) map[string]agentv2.Provider {
 	providers := map[string]agentv2.Provider{
 		"codex":    codexagent.New(opts.CodexPath),
@@ -142,6 +129,7 @@ func NewRunWorkflowUseCase(opts RuntimeOptions) (*runworkflow.RunWorkflowUseCase
 		providers["fake"] = fakeProv
 	}
 	registry := ports.NewStaticAgentProviderRegistry(providers)
+	v2Registry := newAgentV2ProviderRegistry(AgentV2Providers(opts))
 	worktreeRegistry := ports.NewStaticWorktreeProviderRegistry(map[string]ports.WorktreeProvider{
 		"git": gitworktree.New(shell.NewRunner()),
 	})
@@ -154,6 +142,7 @@ func NewRunWorkflowUseCase(opts RuntimeOptions) (*runworkflow.RunWorkflowUseCase
 		Runs:       runrepo.New(opts.RunRoot),
 		Events:     sink,
 		Agents:     registry,
+		AgentV2:    v2Registry,
 		Shell:      shell.NewRunner(),
 		Extensions: extensionrpc.New(""),
 		Worktrees:  worktreeRegistry,

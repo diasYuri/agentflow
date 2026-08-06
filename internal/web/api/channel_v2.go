@@ -30,7 +30,7 @@ func (s *Service) handleV2Objectives(w http.ResponseWriter, r *http.Request) {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		values, cursor, err := s.ChannelV2.ListObjectivesV2(r.Context(), s.localV2Command(r), r.URL.Query().Get("cursor"), limit)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeV2ChannelError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"objectives": values, "next_cursor": cursor})
@@ -44,7 +44,7 @@ func (s *Service) handleV2Objectives(w http.ResponseWriter, r *http.Request) {
 		}
 		value, err := s.ChannelV2.CreateObjectiveV2(r.Context(), daemon.CreateObjectiveV2Request{ChannelCommand: s.localV2Command(r), Intent: input.Intent})
 		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeV2ChannelError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, value)
@@ -67,7 +67,7 @@ func (s *Service) handleV2Objective(w http.ResponseWriter, r *http.Request) {
 	if action == "" && r.Method == http.MethodGet {
 		value, err := s.ChannelV2.GetObjectiveV2(r.Context(), command, id)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeV2ChannelError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, value)
@@ -79,7 +79,7 @@ func (s *Service) handleV2Objective(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := s.ChannelV2.ObjectiveActionV2(r.Context(), command, id, action)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeV2ChannelError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, value)
@@ -101,7 +101,7 @@ func (s *Service) handleV2Plan(w http.ResponseWriter, r *http.Request) {
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v2/plans/"), "/")
 	value, err := s.ChannelV2.GetPlanV2(r.Context(), s.localV2Command(r), id)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeV2ChannelError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, value)
@@ -116,7 +116,7 @@ func (s *Service) handleV2Mappings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		values, err := s.ChannelV2.ListChannelMappingsV2(r.Context(), r.URL.Query().Get("channel"))
 		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeV2ChannelError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"mappings": values})
@@ -128,7 +128,7 @@ func (s *Service) handleV2Mappings(w http.ResponseWriter, r *http.Request) {
 		}
 		created, err := s.ChannelV2.CreateChannelMappingV2(r.Context(), value)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+			writeV2ChannelError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, created)
@@ -142,14 +142,35 @@ func (s *Service) handleV2Mapping(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "channel mappings require agentflowd")
 		return
 	}
+	if strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v2/channel/mappings/"), "/") == "resolve" {
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		value, err := s.ChannelV2.ResolveChannelMappingV2(r.Context(), r.URL.Query().Get("channel"), r.URL.Query().Get("external_workspace_id"), r.URL.Query().Get("external_user_id"))
+		if err != nil {
+			writeV2ChannelError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, value)
+		return
+	}
 	if r.Method != http.MethodDelete {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v2/channel/mappings/"), "/")
 	if err := s.ChannelV2.RevokeChannelMappingV2(r.Context(), id); err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeV2ChannelError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeV2ChannelError(w http.ResponseWriter, err error) {
+	status := daemon.HTTPStatus(err)
+	if status < http.StatusBadRequest || status >= http.StatusInternalServerError {
+		status = http.StatusBadGateway
+	}
+	writeError(w, status, err.Error())
 }

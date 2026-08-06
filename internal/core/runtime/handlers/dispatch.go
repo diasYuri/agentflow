@@ -216,16 +216,19 @@ func dispatchAgentNode(ctx context.Context, e *Executor, state *ExecutionState, 
 	if providerName == "" {
 		providerName = "codex"
 	}
-	provider, ok := e.svc.Agents.Get(providerName)
-	if !ok {
-		return dispatchOutput{}, corerun.NodeFailed, fmt.Errorf("unknown agent provider %q", providerName)
-	}
 	state.incrementAgentCalls(node.ID)
 	sandbox := effectiveAgentSandbox(node)
 	req := coreports.AgentRequest{
 		RunID: state.runID, NodeID: node.ID, InstanceID: instanceID, Attempt: attempt, Provider: providerName,
 		Model: node.Model, System: node.System, Prompt: prompt, WorkingDir: resolvePath(state.baseWorkingDir, effectiveWorkingDir(state.plan.Workflow, node)),
 		Env: node.Env, OutputSchema: node.OutputSchema, Sandbox: sandbox,
+	}
+	if providerV2, ok := e.agentV2Provider(providerName); ok {
+		return e.dispatchAgentV2(ctx, state, node, instanceID, attempt, providerName, providerV2, req, knowledgeRequest)
+	}
+	provider, ok := e.svc.Agents.Get(providerName)
+	if !ok {
+		return dispatchOutput{}, corerun.NodeFailed, fmt.Errorf("unknown agent provider %q", providerName)
 	}
 	providerWithHandle, ok := provider.(coreports.AgentProviderWithHandle)
 	if !ok {
@@ -265,6 +268,131 @@ func dispatchAgentNode(ctx context.Context, e *Executor, state *ExecutionState, 
 		return dispatchOutput{}, corerun.NodeFailed, out.Err
 	}
 	return finishAgentDispatch(ctx, e, state, node, instanceID, providerName, out.Result, knowledgeRequest)
+}
+
+func (e *Executor) agentV2Provider(name string) (coreports.AgentV2Provider, bool) {
+	if e.svc.AgentV2 == nil {
+		return nil, false
+	}
+	return e.svc.AgentV2.GetV2(name)
+}
+
+func (e *Executor) dispatchAgentV2(ctx context.Context, state *ExecutionState, node coreworkflow.NodeSpec, instanceID string, attempt int, providerName string, provider coreports.AgentV2Provider, req coreports.AgentRequest, knowledgeRequest coreports.AgentKnowledgeRequest) (dispatchOutput, corerun.NodeStatus, error) {
+	sink := &runtimeAgentV2Sink{executor: e, state: state, nodeID: node.ID, instanceID: instanceID, attempt: attempt, provider: providerName}
+	if attempt > 1 {
+		_ = sink.Emit(ctx, coreports.AgentV2Event{Kind: "turn.retrying", Retry: attempt - 1})
+	}
+	session := state.agentSession(node.ID, instanceID)
+	if session != nil && session.Provider != "" && session.Provider != providerName {
+		_ = sink.Emit(ctx, coreports.AgentV2Event{Kind: "session.resume_skipped", SessionID: session.ID, Message: "provider changed", Metadata: map[string]any{"reason": "provider_changed"}})
+		session = nil
+	}
+	if session != nil {
+		resumer, supported := provider.(coreports.AgentV2SessionResumer)
+		if !supported || !resumer.CanResumeV2() {
+			_ = sink.Emit(ctx, coreports.AgentV2Event{Kind: "session.resume_skipped", SessionID: session.ID, Message: "provider does not support safe resume", Metadata: map[string]any{"reason": "resume_unsupported"}})
+			session = nil
+		}
+	}
+	resilience := coreworkflow.EffectiveResilience(node)
+	var result coreports.AgentV2Result
+	var err error
+	for restart := 0; ; restart++ {
+		result, err = provider.RunV2(ctx, coreports.AgentV2Request{
+			AgentRequest: req,
+			Session:      toPortAgentSession(session),
+			MaxRetries:   0,
+		}, sink)
+		if err == nil {
+			break
+		}
+		if isProviderCancel(err) {
+			return dispatchOutput{}, corerun.NodeCancelled, err
+		}
+		if !coreports.IsProcessDeath(err) {
+			if callback := state.providerDeathCallback(); callback != nil {
+				callback(providerName)
+			}
+			return dispatchOutput{}, corerun.NodeFailed, err
+		}
+		if callback := state.providerDeathCallback(); callback != nil {
+			callback(providerName)
+		}
+		if resilience.OnProcessDead == coreworkflow.ResiliencePause {
+			state.requestPauseOnUnhealthy(node.ID)
+			return dispatchOutput{}, corerun.NodeFailed, fmt.Errorf("provider %q: %w", providerName, errRunPausedOnUnhealthyProvider)
+		}
+		if resilience.OnProcessDead != coreworkflow.ResilienceRestart || restart >= resilience.MaxProcessRestarts {
+			return dispatchOutput{}, corerun.NodeFailed, err
+		}
+		state.incrementRetries()
+		_ = e.emitState(ctx, state, corerun.Event{Type: "agent.process_restart", NodeID: node.ID, InstanceID: instanceID, Attempt: attempt, Data: map[string]any{"provider": providerName, "restart": restart + 1}})
+		_ = sink.Emit(ctx, coreports.AgentV2Event{Kind: "turn.retrying", Retry: restart + 1})
+	}
+	if result.Session != nil {
+		state.saveAgentSession(node.ID, instanceID, corerun.AgentSession{ID: result.Session.ID, Provider: result.Session.Provider, Token: result.Session.Token})
+		if e.svc.Runs != nil {
+			_ = e.saveCheckpoint(ctx, state, true, state.cursor, "", "")
+		}
+	}
+	if callback := state.providerSuccessCallback(); callback != nil {
+		callback(providerName)
+	}
+	return finishAgentDispatch(ctx, e, state, node, instanceID, providerName, result.AgentResult, knowledgeRequest)
+}
+
+func toPortAgentSession(session *corerun.AgentSession) *coreports.AgentSession {
+	if session == nil {
+		return nil
+	}
+	return &coreports.AgentSession{ID: session.ID, Provider: session.Provider, Token: session.Token}
+}
+
+type runtimeAgentV2Sink struct {
+	executor   *Executor
+	state      *ExecutionState
+	nodeID     string
+	instanceID string
+	attempt    int
+	provider   string
+}
+
+func (s *runtimeAgentV2Sink) Emit(ctx context.Context, event coreports.AgentV2Event) error {
+	if event.Kind == "" {
+		return nil
+	}
+	if event.SessionID != "" {
+		s.state.saveAgentSession(s.nodeID, s.instanceID, corerun.AgentSession{ID: event.SessionID, Provider: eventProvider(event.Provider, s.provider)})
+	}
+	data := map[string]any{
+		"session_id": event.SessionID,
+		"provider":   eventProvider(event.Provider, s.provider),
+		"retry":      event.Retry,
+		"retryable":  event.Retryable,
+	}
+	if len(event.Metadata) > 0 {
+		data["metadata"] = event.Metadata
+	}
+	if event.Kind != "turn.started" && event.Text != "" {
+		data["text"] = event.Text
+	}
+	if event.Message != "" {
+		data["message"] = event.Message
+	}
+	nodeID := eventProvider(event.NodeID, s.nodeID)
+	instanceID := eventProvider(event.InstanceID, s.instanceID)
+	attempt := event.Attempt
+	if attempt == 0 {
+		attempt = s.attempt
+	}
+	return s.executor.emitState(ctx, s.state, corerun.Event{Type: event.Kind, NodeID: nodeID, InstanceID: instanceID, Attempt: attempt, Data: data})
+}
+
+func eventProvider(value, fallback string) string {
+	if value != "" {
+		return value
+	}
+	return fallback
 }
 
 func assembleKnowledgePrompt(prompt string, items []coreports.AgentKnowledgeItem) string {

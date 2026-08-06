@@ -12,7 +12,7 @@ vars:
 
 outputs:
   message:
-    value: "${nodes.greet.output}"
+    value: "${nodes.greet.output.stdout}"
     type: string
 
 hooks:

@@ -726,6 +726,29 @@ func TestShouldCoverPauseAndApprovalErrorBranches(t *testing.T) {
 	})
 }
 
+func TestExecuteNodesPausesWhenV2ProviderPolicyRequestsPause(t *testing.T) {
+	provider := &restartingAgentV2Provider{}
+	repo := newTestRunRepository(t.TempDir())
+	executor := newTestExecutor(repo, &testEventSink{}, nil, nil, nil)
+	executor.svc.AgentV2 = coreports.NewStaticAgentV2ProviderRegistry(map[string]coreports.AgentV2Provider{"v2": provider})
+	plan := coreworkflow.ExecutionPlan{
+		Workflow: coreworkflow.WorkflowSpec{Version: "2", Name: "v2-pause"},
+		Order:    []string{"agent"},
+		Nodes: map[string]coreworkflow.PlannedNode{
+			"agent": {Spec: coreworkflow.NodeSpec{ID: "agent", Kind: coreworkflow.NodeKindAgent, Provider: "v2", Prompt: "hello", Resilience: &coreworkflow.ResilienceSpec{OnProcessDead: coreworkflow.ResiliencePause}}},
+		},
+	}
+	state := newExecutionState("v2-pause", plan, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), time.Now())
+	state.baseWorkingDir = t.TempDir()
+	state.global = semaphore.NewWeighted(1)
+	if err := executor.executeNodes(context.Background(), state, plan, 0); !errors.Is(err, errRunPaused) {
+		t.Fatalf("expected paused run, got %v", err)
+	}
+	if state.pauseReason != corerun.PauseReasonUnhealthyProvider {
+		t.Fatalf("pause reason = %q", state.pauseReason)
+	}
+}
+
 func TestShouldCoverResolveGoToIfBranches(t *testing.T) {
 	executor := &Executor{}
 	plan := coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Name: "goto-flow"}}

@@ -54,6 +54,13 @@ func (e *Executor) buildCheckpoint(state *ExecutionState, cursor int, retryNodeI
 	for id, result := range state.results {
 		nodes[id] = result
 	}
+	state.agentSessionsMu.RLock()
+	sessions := make(map[string]corerun.AgentSession, len(state.agentSessions))
+	for key, session := range state.agentSessions {
+		session.Metadata = nil
+		sessions[key] = session
+	}
+	state.agentSessionsMu.RUnlock()
 	checkpoint := corerun.Checkpoint{
 		RunID:        state.runID,
 		Workflow:     state.plan.Workflow,
@@ -76,8 +83,9 @@ func (e *Executor) buildCheckpoint(state *ExecutionState, cursor int, retryNodeI
 			ArtifactCount: state.artifactCount(),
 			FirstError:    state.firstError(),
 		},
-		Nodes:     nodes,
-		Workspace: state.workspace,
+		Nodes:         nodes,
+		AgentSessions: sessions,
+		Workspace:     state.workspace,
 	}
 	if state.worktreeEnabled {
 		checkpoint.Worktree = &corerun.WorktreeCheckpoint{

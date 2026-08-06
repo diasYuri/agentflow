@@ -18,6 +18,49 @@ type mockAgentProvider struct {
 	err    error
 }
 
+type mockAgentV2Provider struct {
+	result   coreports.AgentV2Result
+	err      error
+	calls    int
+	requests []coreports.AgentV2Request
+}
+
+type retryingAgentV2Provider struct {
+	calls int
+}
+
+func (p *retryingAgentV2Provider) RunV2(ctx context.Context, req coreports.AgentV2Request, sink coreports.AgentV2Sink) (coreports.AgentV2Result, error) {
+	p.calls++
+	if err := sink.Emit(ctx, coreports.AgentV2Event{Kind: "session.started", SessionID: "session-1"}); err != nil {
+		return coreports.AgentV2Result{}, err
+	}
+	if p.calls == 1 {
+		return coreports.AgentV2Result{}, errors.New("temporary failure")
+	}
+	if err := sink.Emit(ctx, coreports.AgentV2Event{Kind: "turn.completed", SessionID: "session-1", Text: "ok"}); err != nil {
+		return coreports.AgentV2Result{}, err
+	}
+	return coreports.AgentV2Result{AgentResult: coreports.AgentResult{Text: "ok"}, Session: &coreports.AgentSession{ID: "session-1", Provider: "fake", Token: "token-1"}}, nil
+}
+
+func (m *mockAgentV2Provider) RunV2(ctx context.Context, req coreports.AgentV2Request, sink coreports.AgentV2Sink) (coreports.AgentV2Result, error) {
+	m.calls++
+	m.requests = append(m.requests, req)
+	for _, event := range []coreports.AgentV2Event{
+		{Kind: "session.started", SessionID: "session-1"},
+		{Kind: "turn.started", SessionID: "session-1", Text: req.Prompt},
+		{Kind: "turn.delta", SessionID: "session-1", Text: "streamed"},
+		{Kind: "turn.completed", SessionID: "session-1", Text: "streamed"},
+	} {
+		if err := sink.Emit(ctx, event); err != nil {
+			return coreports.AgentV2Result{}, err
+		}
+	}
+	return m.result, m.err
+}
+
+func (*mockAgentV2Provider) CanResumeV2() bool { return true }
+
 func (m *mockAgentProvider) Run(_ context.Context, _ coreports.AgentRequest) (coreports.AgentResult, error) {
 	return m.result, m.err
 }
@@ -131,6 +174,224 @@ func TestDispatchAgentNodeUsesOnlyTextJSONAndUsage(t *testing.T) {
 	m, ok := out.Output.(map[string]any)
 	if !ok || m["status"] != "ok" {
 		t.Fatalf("expected JSON output, got %v", out.Output)
+	}
+}
+
+func TestDispatchAgentNodePrefersV2AndPersistsSafeSession(t *testing.T) {
+	repo := newTestRunRepository(t.TempDir())
+	events := &testEventSink{}
+	v1 := &mockAgentProvider{result: coreports.AgentResult{Text: "v1"}}
+	v2 := &mockAgentV2Provider{result: coreports.AgentV2Result{
+		AgentResult: coreports.AgentResult{Text: "v2"},
+		Session:     &coreports.AgentSession{ID: "session-1", Provider: "fake", Token: "resume-token", Metadata: map[string]any{"unsafe": "ignored"}},
+	}}
+	e := newTestExecutor(repo, events, nil, map[string]coreports.AgentProvider{"fake": v1}, nil)
+	e.svc.AgentV2 = coreports.NewStaticAgentV2ProviderRegistry(map[string]coreports.AgentV2Provider{"fake": v2})
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Version: "2", Name: "test"}}, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = t.TempDir()
+
+	out, status, err := dispatchAgentNode(context.Background(), e, state, coreworkflow.NodeSpec{ID: "agent", Kind: coreworkflow.NodeKindAgent, Provider: "fake", Prompt: "secret prompt"}, coreworkflow.EvalContext{}, "", nil, nil, nil, 1)
+	if err != nil || status != corerun.NodeSuccess || out.Output != "v2" {
+		t.Fatalf("dispatch = %#v, %s, %v", out, status, err)
+	}
+	if v2.calls != 1 {
+		t.Fatalf("v2 calls = %d, want 1", v2.calls)
+	}
+	session := state.agentSession("agent", "")
+	if session == nil || session.Token != "resume-token" || session.Metadata != nil {
+		t.Fatalf("persisted session = %#v", session)
+	}
+	if len(repo.savedCheckpoints) == 0 || repo.savedCheckpoints[len(repo.savedCheckpoints)-1].AgentSessions["agent"].Token != "resume-token" {
+		t.Fatalf("checkpoint did not persist session: %#v", repo.savedCheckpoints)
+	}
+	var kinds []string
+	for _, event := range events.events {
+		kinds = append(kinds, event.Type)
+		if event.Type == "turn.started" {
+			if _, ok := event.Data["text"]; ok {
+				t.Fatalf("turn.started persisted prompt: %#v", event.Data)
+			}
+		}
+	}
+	if !sameEventKinds(kinds, []string{"session.started", "turn.started", "turn.delta", "turn.completed"}) {
+		t.Fatalf("event kinds = %#v", kinds)
+	}
+}
+
+func TestDispatchAgentNodeUsesV2WithoutV1Provider(t *testing.T) {
+	v2 := &mockAgentV2Provider{result: coreports.AgentV2Result{AgentResult: coreports.AgentResult{Text: "v2"}}}
+	e := newTestExecutor(newTestRunRepository(t.TempDir()), &testEventSink{}, nil, nil, nil)
+	e.svc.AgentV2 = coreports.NewStaticAgentV2ProviderRegistry(map[string]coreports.AgentV2Provider{"v2-only": v2})
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Version: "2", Name: "test"}}, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = t.TempDir()
+
+	out, status, err := dispatchAgentNode(context.Background(), e, state, coreworkflow.NodeSpec{ID: "agent", Kind: coreworkflow.NodeKindAgent, Provider: "v2-only", Prompt: "hello"}, coreworkflow.EvalContext{}, "", nil, nil, nil, 1)
+	if err != nil || status != corerun.NodeSuccess || out.Output != "v2" || v2.calls != 1 {
+		t.Fatalf("dispatch = %#v, %s, %v; calls=%d", out, status, err, v2.calls)
+	}
+}
+
+func TestDispatchAgentV2StartsNewSessionWhenResumeUnsupported(t *testing.T) {
+	provider := &nonResumingAgentV2Provider{}
+	events := &testEventSink{}
+	e := newTestExecutor(newTestRunRepository(t.TempDir()), events, nil, nil, nil)
+	e.svc.AgentV2 = coreports.NewStaticAgentV2ProviderRegistry(map[string]coreports.AgentV2Provider{"v2": provider})
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Version: "2", Name: "test"}}, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = t.TempDir()
+	state.saveAgentSession("agent", "", corerun.AgentSession{ID: "old-session", Provider: "v2", Token: "old-token"})
+
+	_, status, err := dispatchAgentNode(context.Background(), e, state, coreworkflow.NodeSpec{ID: "agent", Kind: coreworkflow.NodeKindAgent, Provider: "v2", Prompt: "hello"}, coreworkflow.EvalContext{}, "", nil, nil, nil, 1)
+	if err != nil || status != corerun.NodeSuccess || provider.session != nil {
+		t.Fatalf("status=%s err=%v session=%#v", status, err, provider.session)
+	}
+	if !sameEventKinds(eventKinds(events.events), []string{"session.resume_skipped", "session.started", "turn.completed"}) {
+		t.Fatalf("events = %#v", events.events)
+	}
+}
+
+func TestDispatchAgentV2MapsProviderCancellationToCancelledNode(t *testing.T) {
+	provider := &cancelledAgentV2Provider{}
+	e := newTestExecutor(newTestRunRepository(t.TempDir()), &testEventSink{}, nil, nil, nil)
+	e.svc.AgentV2 = coreports.NewStaticAgentV2ProviderRegistry(map[string]coreports.AgentV2Provider{"v2": provider})
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Version: "2", Name: "test"}}, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = t.TempDir()
+
+	_, status, err := dispatchAgentNode(context.Background(), e, state, coreworkflow.NodeSpec{ID: "agent", Kind: coreworkflow.NodeKindAgent, Provider: "v2", Prompt: "hello"}, coreworkflow.EvalContext{}, "", nil, nil, nil, 1)
+	if status != corerun.NodeCancelled || !isProviderCancel(err) || provider.calls != 1 {
+		t.Fatalf("status=%s err=%v calls=%d", status, err, provider.calls)
+	}
+}
+
+func TestDispatchAgentV2RestartsAfterProviderProcessDeath(t *testing.T) {
+	provider := &restartingAgentV2Provider{}
+	events := &testEventSink{}
+	e := newTestExecutor(newTestRunRepository(t.TempDir()), events, nil, nil, nil)
+	e.svc.AgentV2 = coreports.NewStaticAgentV2ProviderRegistry(map[string]coreports.AgentV2Provider{"v2": provider})
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Version: "2", Name: "test"}}, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = t.TempDir()
+	node := coreworkflow.NodeSpec{ID: "agent", Kind: coreworkflow.NodeKindAgent, Provider: "v2", Prompt: "hello", Resilience: &coreworkflow.ResilienceSpec{MaxProcessRestarts: 1, OnProcessDead: coreworkflow.ResilienceRestart}}
+
+	out, status, err := dispatchAgentNode(context.Background(), e, state, node, coreworkflow.EvalContext{}, "", nil, nil, nil, 1)
+	if err != nil || status != corerun.NodeSuccess || out.Output != "recovered" || provider.calls != 2 || state.retries() != 1 {
+		t.Fatalf("out=%#v status=%s err=%v calls=%d retries=%d", out, status, err, provider.calls, state.retries())
+	}
+	if !sameEventKinds(eventKinds(events.events), []string{"agent.process_restart", "turn.retrying"}) {
+		t.Fatalf("events = %#v", events.events)
+	}
+}
+
+type nonResumingAgentV2Provider struct {
+	session *coreports.AgentSession
+}
+
+type cancelledAgentV2Provider struct {
+	calls int
+}
+
+type restartingAgentV2Provider struct {
+	calls int
+}
+
+func (p *restartingAgentV2Provider) RunV2(context.Context, coreports.AgentV2Request, coreports.AgentV2Sink) (coreports.AgentV2Result, error) {
+	p.calls++
+	if p.calls == 1 {
+		return coreports.AgentV2Result{}, coreports.NewProviderError(coreports.ProviderErrorProcessExited, "v2", errors.New("process exited"))
+	}
+	return coreports.AgentV2Result{AgentResult: coreports.AgentResult{Text: "recovered"}}, nil
+}
+
+func (p *cancelledAgentV2Provider) RunV2(context.Context, coreports.AgentV2Request, coreports.AgentV2Sink) (coreports.AgentV2Result, error) {
+	p.calls++
+	return coreports.AgentV2Result{}, coreports.NewProviderError(coreports.ProviderErrorCancelled, "v2", context.Canceled)
+}
+
+func (p *nonResumingAgentV2Provider) RunV2(ctx context.Context, req coreports.AgentV2Request, sink coreports.AgentV2Sink) (coreports.AgentV2Result, error) {
+	p.session = req.Session
+	if err := sink.Emit(ctx, coreports.AgentV2Event{Kind: "session.started", SessionID: "new-session"}); err != nil {
+		return coreports.AgentV2Result{}, err
+	}
+	if err := sink.Emit(ctx, coreports.AgentV2Event{Kind: "turn.completed", SessionID: "new-session", Text: "ok"}); err != nil {
+		return coreports.AgentV2Result{}, err
+	}
+	return coreports.AgentV2Result{AgentResult: coreports.AgentResult{Text: "ok"}}, nil
+}
+
+func eventKinds(events []corerun.Event) []string {
+	out := make([]string, 0, len(events))
+	for _, event := range events {
+		out = append(out, event.Type)
+	}
+	return out
+}
+
+func sameEventKinds(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestDispatchAgentNodeFallsBackToV1(t *testing.T) {
+	v1 := &mockAgentProvider{result: coreports.AgentResult{Text: "v1"}}
+	e := &Executor{svc: Services{Agents: coreports.NewStaticAgentProviderRegistry(map[string]coreports.AgentProvider{"fake": v1})}}
+	state := newExecutionState("run-1", coreworkflow.ExecutionPlan{Workflow: coreworkflow.WorkflowSpec{Version: "1", Name: "test"}}, map[string]any{}, map[string]any{}, corerun.NewSecretMasker(map[string]any{}), e.now())
+	state.baseWorkingDir = t.TempDir()
+	out, status, err := dispatchAgentNode(context.Background(), e, state, coreworkflow.NodeSpec{ID: "agent", Kind: coreworkflow.NodeKindAgent, Provider: "fake", Prompt: "hello"}, coreworkflow.EvalContext{}, "", nil, nil, nil, 1)
+	if err != nil || status != corerun.NodeSuccess || out.Output != "v1" {
+		t.Fatalf("dispatch = %#v, %s, %v", out, status, err)
+	}
+}
+
+func TestResumeAgentNodeUsesPersistedV2Session(t *testing.T) {
+	repo := newTestRunRepository(t.TempDir())
+	events := &testEventSink{}
+	v2 := &mockAgentV2Provider{result: coreports.AgentV2Result{
+		AgentResult: coreports.AgentResult{Text: "resumed"},
+		Session:     &coreports.AgentSession{ID: "session-1", Provider: "fake", Token: "new-token"},
+	}}
+	e := newTestExecutor(repo, events, nil, map[string]coreports.AgentProvider{"fake": &mockAgentProvider{}}, nil)
+	e.svc.AgentV2 = coreports.NewStaticAgentV2ProviderRegistry(map[string]coreports.AgentV2Provider{"fake": v2})
+	checkpoint := corerun.Checkpoint{
+		RunID: "resume-v2", Status: corerun.RunPaused, Cursor: 0, RetryNodeID: "agent", StartedAt: e.now(),
+		Workflow: coreworkflow.WorkflowSpec{Version: "2", Name: "resume-v2", Nodes: []coreworkflow.NodeSpec{{ID: "agent", Kind: coreworkflow.NodeKindAgent, Provider: "fake", Prompt: "continue"}}},
+		Inputs:   map[string]any{}, Nodes: map[string]corerun.NodeResult{"agent": {RunID: "resume-v2", NodeID: "agent", Status: corerun.NodeFailed}},
+		AgentSessions: map[string]corerun.AgentSession{"agent": {ID: "session-1", Provider: "fake", Token: "resume-token", Metadata: map[string]any{"ignored": true}}},
+	}
+	repo.checkpoints[checkpoint.RunID] = checkpoint
+	result, err := e.resume(context.Background(), ExecutionRequest{ResumeRunID: checkpoint.RunID, WorkingDir: t.TempDir()})
+	if err != nil || result.Status != corerun.RunSuccess {
+		t.Fatalf("resume = %#v, %v", result, err)
+	}
+	if len(v2.requests) != 1 || v2.requests[0].Session == nil || v2.requests[0].Session.Token != "resume-token" || v2.requests[0].Session.Metadata != nil {
+		t.Fatalf("v2 requests = %#v", v2.requests)
+	}
+	if result.Summary.Nodes["agent"].Output != "resumed" {
+		t.Fatalf("result node = %#v", result.Summary.Nodes["agent"])
+	}
+}
+
+func TestExecuteRetriesV2AgentAndEmitsTurnRetrying(t *testing.T) {
+	repo := newTestRunRepository(t.TempDir())
+	events := &testEventSink{}
+	provider := &retryingAgentV2Provider{}
+	e := newTestExecutor(repo, events, nil, map[string]coreports.AgentProvider{"fake": &mockAgentProvider{}}, nil)
+	e.svc.AgentV2 = coreports.NewStaticAgentV2ProviderRegistry(map[string]coreports.AgentV2Provider{"fake": provider})
+	plan := mustPlan(t, coreworkflow.WorkflowSpec{Version: "2", Name: "retry-v2", Nodes: []coreworkflow.NodeSpec{{ID: "agent", Kind: coreworkflow.NodeKindAgent, Provider: "fake", Prompt: "retry", Retries: 1}}})
+	result, err := Execute(context.Background(), e.svc, ExecutionRequest{RunID: "retry-v2", Plan: plan, Inputs: map[string]any{}, WorkingDir: t.TempDir()})
+	if err != nil || result.Status != corerun.RunSuccess || provider.calls != 2 {
+		t.Fatalf("execute = %#v, %v, calls=%d", result, err, provider.calls)
+	}
+	counts := map[string]int{}
+	for _, event := range events.events {
+		counts[event.Type]++
+	}
+	if counts["node.retrying"] != 1 || counts["turn.retrying"] != 1 || counts["node.completed"] != 1 {
+		t.Fatalf("event counts = %#v", counts)
 	}
 }
 

@@ -27,7 +27,7 @@ It is designed to be one of the most complete platforms for local agent workflow
 ## What It Does
 
 - Defines workflows in YAML with `inputs`, `vars`, `secrets`, `defaults`, `execution`, and `nodes`.
-- Runs local agents with `provider: codex`, `provider: claude`, or `provider: pi`.
+- Runs local agents with `provider: codex`, `provider: claude`, `provider: pi`, or `provider: opencode`.
 - Orchestrates local commands with `kind: bash` and data transformations with `kind: transform`.
 - Fans out work with `kind: map` and joins branches with `kind: noop`.
 - Supports human approval, pause-on-failure, and run resume.
@@ -36,7 +36,7 @@ It is designed to be one of the most complete platforms for local agent workflow
 ## Requirements
 
 - Go 1.26.1+ (only for development builds)
-- `codex`, `claude`, or `pi` on `PATH` when a workflow uses `kind: agent`
+- `codex`, `claude`, `pi`, or `opencode` on `PATH` when a workflow uses `kind: agent`
 - `bun` on `PATH` when a workflow uses `kind: extension`
 
 ## Extensions
@@ -280,6 +280,29 @@ agentflow workflow run review-changed-files --input-json samples/inputs/review-f
 agentflow workflow runs
 agentflow workflow logs <run_id>
 ```
+
+### Knowledge embeddings
+
+Knowledge works without embeddings by default: lexical retrieval and local knowledge storage remain enabled, while semantic vector search is disabled. Set `AGENTFLOW_EMBEDDINGS_PROVIDER=disabled` to choose that mode explicitly.
+
+To enable semantic search, configure both a supported provider and its optional connection settings outside workflow YAML:
+
+```bash
+export AGENTFLOW_EMBEDDINGS_PROVIDER=ollama
+export AGENTFLOW_EMBEDDINGS_MODEL=nomic-embed-text
+export AGENTFLOW_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434
+```
+
+`openai` and `openai-compatible` are also supported. Choose the key variable name with `AGENTFLOW_EMBEDDINGS_API_KEY_ENV` (it defaults to `OPENAI_API_KEY`) and set the key in that environment variable. Never put embedding keys, provider keys, or user secrets in YAML or logs. Use `agentflow doctor` to check the daemon binary and local daemon status; if startup fails, inspect `~/.agentflow/agentflowd.log`.
+
+## V2 support
+
+- **DSL V2:** imports, steps, hooks, outputs, schemas, and migration run in both foreground and daemon modes. See [the DSL reference](docs/workflow-dsl-v2.md).
+- **agentv2:** normal `kind: agent` nodes prefer the streaming/session protocol when their configured provider implements it, emitting `session.*` and `turn.*` events. Providers that only implement V1 keep working through the V1 fallback.
+- **Session resume:** checkpoints retain only the provider, session identifier, and resume token. Codex, Claude, OpenCode, and the deterministic fake provider can safely resume; Pi starts a fresh session after a paused or restarted run and emits `session.resume_skipped` with the reason. Prompts, environment values, and provider metadata are never retained in checkpoints.
+- **API/channel V2:** objectives, plans, and external identity mappings are scoped to workspace/project and exposed by the daemon and web APIs.
+
+The deterministic verification baseline is `go test ./...`, `go test -race ./...`, `go vet ./...`, builds of both binaries, and `go test -tags=e2e -v -count=1 -timeout=10m ./tests/e2e/...`. The manual validation scripts are [v2/gaps/90-manual-dsl-v2.md](v2/gaps/90-manual-dsl-v2.md), [91-manual-agentv2-and-goal.md](v2/gaps/91-manual-agentv2-and-goal.md), and [92-manual-channel-v2.md](v2/gaps/92-manual-channel-v2.md).
 
 ## Included Examples
 

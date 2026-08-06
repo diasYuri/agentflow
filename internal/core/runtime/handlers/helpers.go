@@ -23,6 +23,7 @@ type Services struct {
 	Runs       coreports.RunRepository
 	Events     coreports.EventSink
 	Agents     coreports.AgentProviderRegistry
+	AgentV2    coreports.AgentV2ProviderRegistry
 	Shell      coreports.ShellRunner
 	Extensions coreports.ExtensionRunner
 	Worktrees  coreports.WorktreeProviderRegistry

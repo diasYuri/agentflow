@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/semaphore"
@@ -25,6 +26,8 @@ type ExecutionState struct {
 	masker                corerun.SecretMasker
 	nodes                 map[string]any
 	results               map[string]corerun.NodeResult
+	agentSessions         map[string]corerun.AgentSession
+	agentSessionsMu       sync.RWMutex
 	global                *semaphore.Weighted
 	startedAt             time.Time
 	failed                bool
@@ -56,9 +59,40 @@ type ExecutionState struct {
 func newExecutionState(runID string, plan coreworkflow.ExecutionPlan, inputs map[string]any, secrets map[string]any, masker corerun.SecretMasker, startedAt time.Time) *ExecutionState {
 	return &ExecutionState{
 		runID: runID, plan: plan, inputs: inputs, vars: plan.Workflow.Vars, secrets: secrets, masker: masker,
-		nodes: map[string]any{}, results: map[string]corerun.NodeResult{}, startedAt: startedAt,
+		nodes: map[string]any{}, results: map[string]corerun.NodeResult{}, agentSessions: map[string]corerun.AgentSession{}, startedAt: startedAt,
 		metrics: newExecutionMetrics(),
 	}
+}
+
+func agentSessionKey(nodeID, instanceID string) string {
+	if instanceID == "" {
+		return nodeID
+	}
+	return nodeID + ":" + instanceID
+}
+
+func (s *ExecutionState) agentSession(nodeID, instanceID string) *corerun.AgentSession {
+	root := s.root()
+	root.agentSessionsMu.RLock()
+	session, ok := root.agentSessions[agentSessionKey(nodeID, instanceID)]
+	root.agentSessionsMu.RUnlock()
+	if !ok {
+		return nil
+	}
+	copy := session
+	copy.Metadata = nil
+	return &copy
+}
+
+func (s *ExecutionState) saveAgentSession(nodeID, instanceID string, session corerun.AgentSession) {
+	if session.ID == "" && session.Token == "" {
+		return
+	}
+	session.Metadata = nil
+	root := s.root()
+	root.agentSessionsMu.Lock()
+	root.agentSessions[agentSessionKey(nodeID, instanceID)] = session
+	root.agentSessionsMu.Unlock()
 }
 
 func (s *ExecutionState) requestPauseOnUnhealthy(nodeID string) {
@@ -208,6 +242,7 @@ func (s *ExecutionState) spawn(plan coreworkflow.ExecutionPlan, path []string) *
 		masker:                s.masker,
 		nodes:                 map[string]any{},
 		results:               map[string]corerun.NodeResult{},
+		agentSessions:         s.root().agentSessions,
 		global:                s.global,
 		startedAt:             s.startedAt,
 		parent:                s,

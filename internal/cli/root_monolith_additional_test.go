@@ -797,7 +797,7 @@ func TestDaemonStartCommandBranchesCoverRemainingPaths(t *testing.T) {
 		}
 	})
 
-	t.Run("start fallback output", func(t *testing.T) {
+	t.Run("start fails when process never becomes ready", func(t *testing.T) {
 		homeDir := t.TempDir()
 		t.Setenv("HOME", homeDir)
 		binPath := filepath.Join(homeDir, "agentflowd")
@@ -816,11 +816,8 @@ func TestDaemonStartCommandBranchesCoverRemainingPaths(t *testing.T) {
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
 		t.Setenv("AGENTFLOWD_PATH", binPath)
-		if err := cmd.Execute(); err != nil {
-			t.Fatalf("unexpected start error: %v", err)
-		}
-		if !strings.Contains(out.String(), "agentflowd starting") {
-			t.Fatalf("expected fallback output, got %q", out.String())
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "exited before becoming ready") {
+			t.Fatalf("expected readiness error, got %v", err)
 		}
 	})
 }

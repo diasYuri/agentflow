@@ -33,7 +33,11 @@ func openKnowledgeService(ctx context.Context, cfg Config) (*knowledgesqlite.Sto
 		_ = store.Close()
 		return nil, nil, coremaestro.Actor{}, err
 	}
-	service, err := appknowledge.NewHybridService(store, store, authorizer, uuid.NewString, time.Now, provider, store, model)
+	var vectors ports.KnowledgeVectorStore
+	if provider != nil {
+		vectors = store
+	}
+	service, err := appknowledge.NewHybridService(store, store, authorizer, uuid.NewString, time.Now, provider, vectors, model)
 	if err != nil {
 		_ = store.Close()
 		return nil, nil, coremaestro.Actor{}, err

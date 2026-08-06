@@ -88,6 +88,9 @@ func (p *Provider) RunV2(ctx context.Context, req agentv2.Request, sink agentv2.
 		turn, threadID, rawEvents, err := runCodexStream(ctx, thread, prompt, req, sink, session.ID)
 		if err != nil {
 			lastErr = err
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return agentv2.Result{}, ports.NewProviderError(ports.ProviderErrorCancelled, "codex", ctxErr)
+			}
 			if agentv2.IsRetryable(err) && attempt < maxRetries {
 				continue
 			}
@@ -294,5 +297,7 @@ func newCodexSession(provider string) agentv2.Session {
 	session.Metadata = map[string]any{}
 	return session
 }
+
+func (*Provider) CanResumeV2() bool { return true }
 
 var _ agentv2.Provider = (*Provider)(nil)

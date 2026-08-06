@@ -1,6 +1,8 @@
 # Workflow DSL V2
 
-> **Status:** fully implemented and executed.
+> **Status:** DSL V2 is supported in foreground and daemon runs. Provider streaming/session events are used by normal `agent` nodes when their provider supports V2; V1-only providers remain supported through the compatible fallback. The verification commands are listed in [README testing](../README.md#testing).
+
+For a paused or recovered run, the runtime resumes a saved provider session only when the provider declares it safe. Codex, Claude, OpenCode, and the deterministic fake provider support it. Pi starts a new session and records `session.resume_skipped`; checkpoints retain only the provider, session ID, and resume token, never prompt text, environment values, or provider metadata.
 
 ## Overview
 
@@ -156,7 +158,6 @@ V2 nodes can reference a reusable step and pass parameters. Parameters are subst
 ```yaml
 nodes:
   - id: greet
-    kind: noop
     ref: notify
     params:
       message: "hello world"
@@ -222,7 +223,12 @@ Rules:
 
 - Unknown steps or missing parameters raise an error.
 - Recursive step expansion is rejected.
+- A caller's `depends_on` values are added, in declaration order and without duplicates, to every root node produced by the step. Roots are expanded nodes with no dependency on another expanded node. This preserves dependencies outside the step while keeping its internal ordering.
+- For a multi-node step, internal dependencies and `go_to_if.target` are prefixed with the caller ID; dependencies that point outside the step remain unchanged.
+- A `ref` caller may set only `id`, `ref`, `params`, and `depends_on`. Execution options such as `when`, `timeout`, `retries`, `for_each`, permissions, resilience, and sandbox are rejected rather than silently discarded.
 - V1 workflows cannot use `ref` or `steps`.
+
+For example, a caller with `depends_on: [prepare]` for the `pipeline` above produces `ci-build` and `ci-test`; `ci-build` depends on `prepare`, while `ci-test` depends on `ci-build`.
 
 ## Expressions
 

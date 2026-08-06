@@ -230,6 +230,9 @@ func runOpenCodeStream(
 	}
 
 	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return agentv2.Result{}, sessionToken, ports.NewProviderError(ports.ProviderErrorCancelled, "opencode", ctx.Err())
+	}
 	if waitErr != nil {
 		pe := ports.NewProviderError(ports.ProviderErrorProcessExited, "opencode", fmt.Errorf("run opencode: %w", waitErr))
 		pe.Stderr = truncateOutput(stderrBuf.String())
@@ -340,3 +343,5 @@ func buildPromptForV2(req agentv2.Request, prompt string) string {
 }
 
 var _ agentv2.Provider = (*Provider)(nil)
+
+func (*Provider) CanResumeV2() bool { return true }
